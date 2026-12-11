@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { accessToken } from "@/lib/sessione";
-import { ErroreSpotify, inParallelo, spotify, type Brano } from "@/lib/spotify";
+import { ErroreSpotify, entro, inParallelo, spotify, type Brano } from "@/lib/spotify";
 import { ATTIVITA, UMORI, trovaOpzione } from "@/lib/contesto";
 import { interpretaNota } from "@/lib/nota";
 import { analizzaLibreria, annoDi, chiaveBrano, generiBrano, immaginePiccola } from "@/lib/libreria";
@@ -23,12 +23,16 @@ export async function POST(req: NextRequest) {
   const lunghezza = [15, 30, 50].includes(body.lunghezza) ? body.lunghezza : 30;
   const filtri = interpretaNota(nota);
 
+  const inizio = Date.now();
+  const tempo = (fase: string) => console.log(`[genera] ${fase}: ${((Date.now() - inizio) / 1000).toFixed(1)} s`);
   try {
     const lib = await analizzaLibreria(t);
+    tempo("libreria pronta");
 
     // Generi che servono per questa richiesta: chiediamo alla ricerca Spotify per gli artisti senza generi.
     const generiDaSondare = filtri.generiBase.length ? filtri.generiBase.slice(0, 2) : [attivita.ricerche[0], umore.ricerche[0]];
     if (generiDaSondare.length) await sondaGeneri(t, [...lib.artisti.values()], [...new Set(generiDaSondare)]);
+    tempo("generi verificati");
     const libreria: Candidato[] = lib.brani.map((b) => ({
       brano: b.brano,
       chiave: b.chiave,
@@ -49,7 +53,11 @@ export async function POST(req: NextRequest) {
       const anni = filtri.anni ? ` year:${filtri.anni[0]}-${filtri.anni[1]}` : "";
       const query = generiRicerca.slice(0, 6).flatMap((g) => [0, 10 + Math.floor(Math.random() * 30)].map((off) => ({ q: `genre:"${g}"${anni}`, off })));
       if (filtri.parole.length) query.push({ q: filtri.parole.join(" ") + anni, off: 0 });
-      const risultati = await inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[]));
+      const risultati = await entro(
+        inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[])),
+        8000,
+        query.map(() => [] as Brano[]),
+      );
 
       // Il genere cercato vale come genere del brano trovato (la ricerca lo filtra davvero).
       const unici = new Map<string, Brano>();
@@ -64,7 +72,7 @@ export async function POST(req: NextRequest) {
         }
       });
       const daConoscere = [...new Set([...unici.values()].map((b) => b.artists[0].id))].filter((id) => !lib.artisti.has(id)).slice(0, 50);
-      await inParallelo(daConoscere, 4, async (id) => {
+      await entro(inParallelo(daConoscere, 4, async (id) => {
         try {
           const a = await spotify.artista(t, id);
           const generi = a.genres?.length ? a.genres : (generiNoti(a.name) ?? []);
@@ -72,7 +80,8 @@ export async function POST(req: NextRequest) {
         } catch {
           /* ignora */
         }
-      });
+      }), 6000, undefined);
+      tempo("brani nuovi cercati");
       nuovi = [...unici.entries()].map(([chiave, b]) => ({
         brano: b,
         chiave,
@@ -87,14 +96,17 @@ export async function POST(req: NextRequest) {
 
     const ingresso = { umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota };
     const r = scegliBrani(ingresso);
+    tempo("scelta automatica pronta");
 
     if (geminiAttivo()) {
       try {
         const preferiti = [...lib.artisti.values()].filter((a) => a.top).map((a) => a.nome);
         const g = await sceltaConGemini(t, ingresso, nota, preferiti, r);
+        tempo("Gemini ha scelto");
         return NextResponse.json({ ...g, nota: filtri.capito, motore: "gemini" });
       } catch (e) {
-        console.error("[gemini]", e);
+        console.error("[gemini]", e instanceof Error ? e.message : e);
+        tempo("Gemini non disponibile, uso la scelta automatica");
         return NextResponse.json({ ...r, avvisi: [`${descriviErroreGemini(e)}: ho usato la scelta automatica.`, ...r.avvisi], nota: filtri.capito, motore: "regole" });
       }
     }

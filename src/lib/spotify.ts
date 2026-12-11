@@ -117,17 +117,22 @@ export class ErroreSpotify extends Error {
 
 const attendi = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Chiamata alla Web API. Su 429 aspetta il tempo indicato da Spotify e riprova (max 3 volte). */
+/** Chiamata alla Web API, con un tempo massimo. Su 429 riprova solo se l'attesa chiesta è breve. */
 export async function api<T>(token: string, path: string, init: RequestInit = {}, tentativo = 0): Promise<T> {
   const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...init.headers },
     cache: "no-store",
+    signal: init.signal ?? AbortSignal.timeout(10_000), // nessuna chiamata può restare appesa
   });
-  if (res.status === 429 && tentativo < 3) {
+  if (res.status === 429) {
+    // Aspettiamo solo se Spotify chiede poco (max 3 s, 2 volte); altrimenti l'errore arriva subito.
     const sec = Number(res.headers.get("retry-after") ?? "1");
-    await attendi(Math.min(Math.max(sec, 1), 10) * 1000);
-    return api<T>(token, path, init, tentativo + 1);
+    if (tentativo < 2 && sec <= 3) {
+      await attendi(Math.max(sec, 1) * 1000);
+      return api<T>(token, path, init, tentativo + 1);
+    }
+    console.warn(`[spotify] limite di richieste raggiunto, Spotify chiede di aspettare ${sec} s`);
   }
   if (!res.ok) throw new ErroreSpotify(res.status, `Spotify ${path}: ${res.status} ${await res.text()}`);
   if (res.status === 204) return undefined as T;
@@ -194,3 +199,8 @@ export const spotify = {
       body: JSON.stringify({ uris: uris.slice(0, 100) }),
     }),
 };
+
+/** Restituisce il risultato di `p`, oppure `riserva` se ci mette più di `ms`. */
+export function entro<T>(p: Promise<T>, ms: number, riserva: T): Promise<T> {
+  return Promise.race([p, new Promise<T>((r) => setTimeout(() => r(riserva), ms))]);
+}

@@ -1,6 +1,6 @@
 // Unisce la proposta di Gemini con i dati Spotify: verifica gli id, cerca i brani nuovi su Spotify,
 // rispetta quota e varietà, e completa con la scelta automatica se qualcosa manca.
-import { inParallelo, spotify, type Brano } from "./spotify";
+import { entro, inParallelo, spotify, type Brano } from "./spotify";
 import { chiaveBrano, annoDi, immaginePiccola } from "./libreria";
 import { normalizza } from "./nota";
 import { proponiConGemini } from "./gemini";
@@ -24,7 +24,7 @@ export async function sceltaConGemini(
   const quantiLibreria = n - quantiNuovi;
 
   // Ai brani dell'utente passiamo i più promettenti secondo le regole (scartati esclusi).
-  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), Math.random, 4).slice(0, 350);
+  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), Math.random, 4).slice(0, 160);
   const perId = new Map(valutati.map((v) => [v.brano.id, v]));
 
   const proposta = await proponiConGemini({
@@ -40,10 +40,14 @@ export async function sceltaConGemini(
   // Brani nuovi proposti: li cerchiamo su Spotify.
   const chiaviLibreria = new Set(i.libreria.map((c) => c.chiave));
   const nuoviProposti = proposta.lista.filter((x) => x.tipo === "nuovo" && x.titolo && x.artista);
-  const trovati = await inParallelo(nuoviProposti, 4, async (x) => {
-    const risultati = await spotify.cercaBrani(t, `track:${x.titolo} artist:${x.artista}`).catch(() => [] as Brano[]);
-    return risultati.find((b) => b.artists.some((a) => stessoArtista(a.name, x.artista!))) ?? null;
-  });
+  const trovati = await entro(
+    inParallelo(nuoviProposti, 4, async (x) => {
+      const risultati = await spotify.cercaBrani(t, `track:${x.titolo} artist:${x.artista}`).catch(() => [] as Brano[]);
+      return risultati.find((b) => b.artists.some((a) => stessoArtista(a.name, x.artista!))) ?? null;
+    }),
+    8000,
+    nuoviProposti.map(() => null),
+  );
   const nuoviTrovati = new Map(nuoviProposti.map((x, k) => [x, trovati[k]]));
 
   const out: BranoScelto[] = [];

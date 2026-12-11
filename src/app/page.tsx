@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ATTIVITA, UMORI, trovaOpzione, type Opzione } from "@/lib/contesto";
 import type { Riassunto } from "@/lib/libreria";
 import { Profilo, ProfiloSkeleton } from "@/components/Profilo";
@@ -68,6 +68,8 @@ export default function Home() {
 
   const [risultato, setRisultato] = useState<DatiRisultato | null>(null);
   const [generando, setGenerando] = useState(false);
+  const [secondi, setSecondi] = useState(0);
+  const annulla = useRef<AbortController | null>(null);
   const [nomePlaylist, setNomePlaylist] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [urlPlaylist, setUrlPlaylist] = useState<string | null>(null);
@@ -108,11 +110,17 @@ export default function Home() {
     setErrore(null);
     setUrlPlaylist(null);
     setInAscolto(null);
+    setSecondi(0);
+    const controllo = new AbortController();
+    annulla.current = controllo;
+    const orologio = setInterval(() => setSecondi((x) => x + 1), 1000);
+    const limite = setTimeout(() => controllo.abort("tempo"), 90_000);
     try {
       const r = await fetch("/api/genera", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ umore, attivita, nota, quotaNuovi: quota / 100, lunghezza }),
+        signal: controllo.signal,
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.errore);
@@ -120,11 +128,19 @@ export default function Home() {
       setNomePlaylist(`${u?.etichetta} · ${a?.etichetta}${nota.trim() ? ` · ${nota.trim()}` : ""}`);
       setTimeout(() => document.getElementById("risultati")?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (e) {
-      setErrore(e instanceof Error ? e.message : "Errore");
+      if (controllo.signal.aborted)
+        setErrore(controllo.signal.reason === "tempo" ? "Ci sta mettendo troppo. Riprova tra poco, oppure togli i brani nuovi per fare prima." : "Annullato.");
+      else setErrore(e instanceof Error ? e.message : "Errore");
     } finally {
+      clearInterval(orologio);
+      clearTimeout(limite);
+      annulla.current = null;
       setGenerando(false);
     }
   }
+
+  const fase =
+    secondi < 3 ? "Leggo la tua libreria…" : secondi < 8 ? "Capisco i generi dei tuoi artisti…" : secondi < 14 ? "Cerco i brani giusti…" : secondi < 30 ? "Scelgo e metto in ordine i brani…" : "Ci vuole un po' più del solito…";
 
   async function salva() {
     if (!risultato?.brani.length) return;
@@ -241,13 +257,25 @@ export default function Home() {
                   </div>
                 </div>
 
-                <button
-                  onClick={genera}
-                  disabled={!umore || !attivita || generando}
-                  className="w-full rounded-full bg-green-500 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 transition enabled:hover:bg-green-400 disabled:opacity-40"
-                >
-                  {generando ? "Scelgo i brani…" : !umore || !attivita ? "Scegli umore e attività" : risultato ? "Rigenera" : "Crea la mia playlist"}
-                </button>
+                {generando ? (
+                  <div className="flex items-center gap-3 rounded-full border border-green-500/40 bg-green-500/10 py-3 pl-5 pr-3">
+                    <span className="h-5 w-5 animate-spin rounded-full border-2 border-green-400 border-t-transparent" />
+                    <span className="flex-1 text-sm text-green-100">
+                      {fase} <span className="tabular-nums text-green-300/70">{secondi} s</span>
+                    </span>
+                    <button onClick={() => annulla.current?.abort("utente")} className="rounded-full px-4 py-1.5 text-sm text-neutral-300 hover:bg-white/10">
+                      Annulla
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={genera}
+                    disabled={!umore || !attivita}
+                    className="w-full rounded-full bg-green-500 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 transition enabled:hover:bg-green-400 disabled:opacity-40"
+                  >
+                    {!umore || !attivita ? "Scegli umore e attività" : risultato ? "Rigenera" : "Crea la mia playlist"}
+                  </button>
+                )}
               </section>
 
               <div id="risultati">

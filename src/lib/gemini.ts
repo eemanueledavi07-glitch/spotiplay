@@ -8,7 +8,9 @@ export const geminiAttivo = () => !!process.env.GEMINI_API_KEY;
 
 // In ordine: il modello scelto (se c'è), poi Flash, poi le versioni più leggere se le altre sono sovraccariche.
 const MODELLI = [...new Set([process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-flash-lite-latest"].filter(Boolean))] as string[];
-const ATTESE_MS = [1500, 4000]; // nuovi tentativi sullo stesso modello per errori temporanei
+const ATTESA_MS = 1000; // un solo nuovo tentativo sullo stesso modello per errori temporanei
+const TEMPO_MAX_MS = Number(process.env.GEMINI_TEMPO_MAX_MS ?? 28_000); // oltre: scelta automatica
+const TEMPO_CHIAMATA_MS = 20_000; // una singola richiesta non può durare di più
 const attendi = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const temporaneo = (e: unknown) => e instanceof ApiError && [429, 500, 502, 503, 504].includes(e.status);
 
@@ -79,38 +81,56 @@ Artisti preferiti dell'utente: ${o.esempiArtisti.slice(0, 20).join(", ")}
 Brani dell'utente (id | titolo | artisti | anno | playlist):
 ${righe.join("\n")}`;
 
-  let ultimoErrore: unknown;
+  let ultimoErrore: unknown = new Error("Gemini non ha risposto in tempo");
+  const scadenza = Date.now() + TEMPO_MAX_MS;
   for (const model of MODELLI) {
-    for (let tentativo = 0; tentativo <= ATTESE_MS.length; tentativo++) {
+    for (let tentativo = 0; tentativo < 2; tentativo++) {
+      const resta = scadenza - Date.now();
+      if (resta < 3000) throw new TempoScaduto();
+      const inizio = Date.now();
       try {
         const r = await ai.models.generateContent({
           model,
           contents: prompt,
-          config: { responseMimeType: "application/json", responseJsonSchema: SCHEMA, temperature: 0.8 },
+          config: {
+            responseMimeType: "application/json",
+            responseJsonSchema: SCHEMA,
+            temperature: 0.8,
+            abortSignal: AbortSignal.timeout(Math.min(TEMPO_CHIAMATA_MS, resta)),
+          },
         });
         const testo = r.text;
         if (!testo) throw new Error("Risposta vuota da Gemini");
         const j = JSON.parse(testo) as PropostaGemini;
         if (!Array.isArray(j.lista)) throw new Error("Risposta di Gemini non valida");
+        console.log(`[gemini] ${model} ha risposto in ${((Date.now() - inizio) / 1000).toFixed(1)} s`);
         return j;
       } catch (e) {
         ultimoErrore = e;
-        console.warn(`[gemini] ${model}, tentativo ${tentativo + 1}:`, e instanceof ApiError ? e.status : e);
+        console.warn(`[gemini] ${model}, tentativo ${tentativo + 1} dopo ${((Date.now() - inizio) / 1000).toFixed(1)} s:`, e instanceof ApiError ? e.status : (e as Error)?.name ?? e);
         // Chiave non valida o senza permessi: inutile insistere.
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw e;
-        // Sovraccarico o limite: si riprova dopo un'attesa crescente (sul limite 429 conviene passare subito al modello dopo).
-        if (temporaneo(e) && (e as ApiError).status !== 429 && tentativo < ATTESE_MS.length) {
-          await attendi(ATTESE_MS[tentativo]);
+        // Sovraccarico: un nuovo tentativo dopo una breve attesa, poi il modello successivo.
+        if (temporaneo(e) && (e as ApiError).status !== 429 && tentativo === 0) {
+          await attendi(ATTESA_MS);
           continue;
         }
-        break; // modello non disponibile, limite raggiunto o risposta non valida: prova il modello successivo
+        break;
       }
     }
   }
   throw ultimoErrore;
 }
 
+export class TempoScaduto extends Error {
+  constructor() {
+    super("Gemini ci mette troppo");
+  }
+}
+
 export function descriviErroreGemini(e: unknown): string {
+  if (e instanceof TempoScaduto || (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")))
+    return "Gemini ci metteva troppo";
   if (e instanceof ApiError) {
     if (e.status === 429) return "Gemini ha raggiunto il limite gratuito per ora";
     if (e.status === 503 || e.status === 500 || e.status === 502 || e.status === 504) return "Gemini è sovraccarico in questo momento (riprovato più volte, anche con un modello più leggero)";
