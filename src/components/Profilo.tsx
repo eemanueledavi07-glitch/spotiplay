@@ -60,6 +60,12 @@ export function Profilo({ p, onAggiorna, aggiornando }: { p: Riassunto; onAggior
         </section>
       )}
 
+      {p.numeri.artistiConGeneri < p.numeri.artisti && (
+        <p className="rounded-xl bg-white/5 p-3 text-xs text-neutral-400">
+          Spotify non dà più i generi degli artisti alle app nuove: li ho ricavati per {p.numeri.artistiConGeneri} artisti su {p.numeri.artisti}, da un elenco di artisti noti e dalle tue playlist.
+        </p>
+      )}
+
       {p.generi.length > 0 ? (
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">I tuoi generi</h3>

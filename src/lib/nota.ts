@@ -7,6 +7,7 @@ export type Filtri = {
   anni?: [number, number];
   parole: string[]; // parole rimaste: cercate in artisti, titoli, album e playlist
   ricerche: string[]; // query per la ricerca Spotify dei brani nuovi
+  generiBase: string[]; // generi "puri" riconosciuti (es. "hip hop"), senza provenienza
   capito: string[]; // descrizione leggibile di cosa è stato riconosciuto
 };
 
@@ -47,11 +48,11 @@ const GENERI: Concetto[] = [
 
 // Provenienza: i generi Spotify la indicano spesso ("italian hip hop", "west coast rap", "rap francais"...).
 type Paese = { chiavi: string[]; nome: string; generi: string[]; esclusivo: boolean; ricercaPrefisso?: string; extra?: Record<string, string[]> };
-const STRANIERI = ["italian", "italiano", "italiana", "francais", "french", "german", "deutsch", "uk ", "british", "spanish", "espanol", "latin", "brazilian", "brasileiro", "polish", "dutch", "turkish", "russian", "korean", "k-", "j-", "japanese", "african", "afro", "nigerian", "canadian"];
+const STRANIERI = ["italian", "italiano", "italiana", "francais", "french", "german", "deutsch", "uk ", "british", "spanish", "espanol", "latin", "brazilian", "brasileiro", "polish", "dutch", "turkish", "russian", "korean", "k-", "j-", "japanese", "african", "afro", "nigerian", "belgian"];
 const PAESI: Paese[] = [
   {
     nome: "americano", chiavi: ["americano", "americana", "americani", "usa", "us", "american", "statunitense"], esclusivo: true,
-    generi: ["east coast", "west coast", "southern", "dirty south", "atl", "atlanta", "chicago", "detroit", "memphis", "houston", "new york", "nyc", "philly", "florida", "miami", "texas", "bay area", "g funk", "gangster rap", "boom bap", "conscious hip hop", "crunk", "new orleans", "country", "americana"],
+    generi: ["usa", "canadian", "east coast", "west coast", "southern", "dirty south", "atl", "atlanta", "chicago", "detroit", "memphis", "houston", "new york", "nyc", "philly", "florida", "miami", "texas", "bay area", "g funk", "gangster rap", "boom bap", "conscious hip hop", "crunk", "new orleans", "country", "americana"],
     ricercaPrefisso: "",
     extra: {
       "hip hop": ["east coast hip hop", "west coast rap", "southern hip hop", "atl hip hop", "gangster rap"],
@@ -69,7 +70,7 @@ const PAESI: Paese[] = [
 
 export function interpretaNota(nota: string, annoCorrente = new Date().getFullYear()): Filtri {
   let t = ` ${norm(nota)} `;
-  const f: Filtri = { testo: nota.trim(), generi: [], escludiGeneri: [], parole: [], ricerche: [], capito: [] };
+  const f: Filtri = { testo: nota.trim(), generi: [], escludiGeneri: [], parole: [], ricerche: [], generiBase: [], capito: [] };
   if (!t.trim()) return f;
 
   const consuma = (chiave: string) => {
@@ -104,6 +105,7 @@ export function interpretaNota(nota: string, annoCorrente = new Date().getFullYe
       f.generi.push(g.generi);
       f.capito.push(g.nome);
       f.ricerche.push(g.ricerca);
+      f.generiBase.push(g.ricerca);
     }
   }
 
@@ -119,7 +121,7 @@ export function interpretaNota(nota: string, annoCorrente = new Date().getFullYe
       }
       const base = f.ricerche;
       f.ricerche = base.length
-        ? base.flatMap((r) => [...(p.extra?.[r] ?? []), p.ricercaPrefisso ? `${p.ricercaPrefisso} ${r}` : r])
+        ? base.flatMap((r) => (p.extra?.[r] ? p.extra[r] : [p.ricercaPrefisso ? `${p.ricercaPrefisso} ${r}` : r]))
         : p.ricercaPrefisso
           ? [p.ricercaPrefisso]
           : [];

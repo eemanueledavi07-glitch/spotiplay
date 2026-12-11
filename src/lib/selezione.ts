@@ -47,7 +47,7 @@ const contiene = (testo: string, parole: string[]) => parole.find((p) => testo.i
 
 type Valutato = Candidato & { punti: number; livello: number; motivi: string[] };
 
-/** Punteggio di contesto e rispetto della nota. livello: 0 = ottimo ... 3 = scartato. */
+/** Punteggio di contesto e rispetto della nota. livello: 0 ottimo, 1 buono, 2 incerto, 4 riempimento, 5 scartato. */
 export function valuta(c: Candidato, i: Pick<Ingresso, "umore" | "attivita" | "filtri">): Valutato {
   const motivi: string[] = [];
   let ctx = 0;
@@ -78,23 +78,25 @@ export function valuta(c: Candidato, i: Pick<Ingresso, "umore" | "attivita" | "f
   const conNota = f.generi.length > 0 || !!f.anni || f.parole.length > 0;
   const testo = normalizza([c.brano.name, c.brano.album?.name ?? "", ...c.brano.artists.map((a) => a.name), ...c.playlist].join(" "));
   const n = conNota ? valutaNota(f, { generi: c.generi, anno: c.anno, testo }) : { ok: true, punti: 0, sconosciuto: false };
-  if (!n.ok) return { ...c, punti: -1, livello: 3, motivi };
+  if (!n.ok) return { ...c, punti: -1, livello: 5, motivi };
   if (conNota && n.punti > 0) motivi.unshift("come hai chiesto");
 
   const punti = ctx + n.punti * 1.5 + c.affinita * 1.5;
-  if (c.affinita >= 0.45 && motivi.length === 0) motivi.push("lo ascolti spesso");
+  if (c.affinita >= 0.45 && motivi.length === 0 && ctx > 0) motivi.push("lo ascolti spesso");
 
+  const ignoto = c.generi.length === 0;
+  // Livelli: 0 ottimo, 1 buono, 2 incerto, 4 riempimento (solo per i tuoi brani, se mancano i migliori).
   let livello: number;
-  const notaForte = f.generi.length > 0 || !!f.anni;
   if (conNota) {
     const notaOk = n.punti > 0 && !n.sconosciuto;
     if (notaOk && ctx > 0) livello = 0;
     else if (notaOk) livello = 1; // rispetta la nota ma non il contesto
-    else if (n.sconosciuto && ctx > 0) livello = 2; // non sappiamo se rispetta la nota
-    else livello = notaForte ? 3 : ctx > 0 ? 1 : 3;
+    else if (n.sconosciuto) livello = ctx > 0 ? 2 : 4; // non sappiamo se rispetta la nota: non lo scartiamo
+    else livello = ctx > 0 ? 1 : ignoto ? 4 : 5; // solo parole libere non trovate
   } else {
-    livello = ctx > 0 ? 0 : 3;
+    livello = ctx > 0 ? 0 : ignoto ? 4 : 5; // generi noti e fuori tema: scartato
   }
+  if (livello === 4 && motivi.length === 0) motivi.push(c.affinita > 0 ? "tra i tuoi preferiti" : "dalla tua libreria");
   return { ...c, punti, livello, motivi };
 }
 
@@ -153,7 +155,8 @@ export function scegliBrani(i: Ingresso): Risultato {
   const perArtista = new Map<string, number>();
 
   // Libreria: prima i brani migliori (livelli 0-2), con max 2 brani per artista, poi si allenta a 3.
-  const libOrdinata = ordina(lib, rnd, 2);
+  // Se ancora non bastano, si riempie con i tuoi brani più ascoltati (livello 4), ordinati per affinità.
+  const libOrdinata = ordina(lib, rnd, 4);
   let daLibreria = scegliDa(libOrdinata, quantiLibreria, visti, perArtista, 2);
   if (daLibreria.length < quantiLibreria) daLibreria = daLibreria.concat(scegliDa(libOrdinata, quantiLibreria - daLibreria.length, visti, perArtista, 3));
 
@@ -168,7 +171,14 @@ export function scegliBrani(i: Ingresso): Risultato {
   const ancora = n - daLibreria.length - daNuovi.length;
   if (ancora > 0) daLibreria = daLibreria.concat(scegliDa(libOrdinata, ancora, visti, perArtista, 3));
 
-  const candidatiLibreria = libOrdinata.length;
+  const candidatiLibreria = libOrdinata.filter((x) => x.livello < 4).length;
+  const riempiti = daLibreria.filter((x) => x.livello === 4).length;
+  if (riempiti > 0)
+    avvisi.push(
+      riempiti === 1
+        ? "1 brano è tra i tuoi più ascoltati ma non sono sicuro che c'entri: Spotify non mi dà abbastanza informazioni su di lui."
+        : `${riempiti} brani sono tra i tuoi più ascoltati ma non sono sicuro che c'entrino: Spotify non mi dà abbastanza informazioni su di loro.`,
+    );
   if (daLibreria.length + daNuovi.length < n) {
     avvisi.push(
       quota === 0

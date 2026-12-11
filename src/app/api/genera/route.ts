@@ -5,6 +5,8 @@ import { ATTIVITA, UMORI, trovaOpzione } from "@/lib/contesto";
 import { interpretaNota } from "@/lib/nota";
 import { analizzaLibreria, annoDi, chiaveBrano, generiBrano, immaginePiccola } from "@/lib/libreria";
 import { scegliBrani, type Candidato } from "@/lib/selezione";
+import { generiNoti } from "@/lib/artisti-noti";
+import { sondaGeneri } from "@/lib/sonda";
 
 export async function POST(req: NextRequest) {
   const t = await accessToken();
@@ -21,6 +23,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const lib = await analizzaLibreria(t);
+
+    // Generi che servono per questa richiesta: chiediamo alla ricerca Spotify per gli artisti senza generi.
+    const generiDaSondare = filtri.generiBase.length ? filtri.generiBase.slice(0, 2) : [attivita.ricerche[0], umore.ricerche[0]];
+    if (generiDaSondare.length) await sondaGeneri(t, [...lib.artisti.values()], [...new Set(generiDaSondare)]);
     const libreria: Candidato[] = lib.brani.map((b) => ({
       brano: b.brano,
       chiave: b.chiave,
@@ -41,15 +47,26 @@ export async function POST(req: NextRequest) {
       const anni = filtri.anni ? ` year:${filtri.anni[0]}-${filtri.anni[1]}` : "";
       const query = generiRicerca.slice(0, 6).flatMap((g) => [0, 10 + Math.floor(Math.random() * 30)].map((off) => ({ q: `genre:"${g}"${anni}`, off })));
       if (filtri.parole.length) query.push({ q: filtri.parole.join(" ") + anni, off: 0 });
-      const risultati = (await inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[]))).flat();
+      const risultati = await inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[]));
 
+      // Il genere cercato vale come genere del brano trovato (la ricerca lo filtra davvero).
       const unici = new Map<string, Brano>();
-      for (const b of risultati) if (b?.id && b.artists?.length && !unici.has(chiaveBrano(b))) unici.set(chiaveBrano(b), b);
+      const generiDaRicerca = new Map<string, string[]>();
+      risultati.forEach((lista, k) => {
+        const g = query[k].q.match(/genre:"([^"]+)"/)?.[1];
+        for (const b of lista) {
+          if (!b?.id || !b.artists?.length) continue;
+          const chiave = chiaveBrano(b);
+          if (!unici.has(chiave)) unici.set(chiave, b);
+          if (g) generiDaRicerca.set(chiave, [...(generiDaRicerca.get(chiave) ?? []), g]);
+        }
+      });
       const daConoscere = [...new Set([...unici.values()].map((b) => b.artists[0].id))].filter((id) => !lib.artisti.has(id)).slice(0, 50);
       await inParallelo(daConoscere, 4, async (id) => {
         try {
           const a = await spotify.artista(t, id);
-          lib.artisti.set(id, { id, nome: a.name, generi: a.genres ?? [], brani: 0, top: false });
+          const generi = a.genres?.length ? a.genres : (generiNoti(a.name) ?? []);
+          lib.artisti.set(id, { id, nome: a.name, generi, brani: 0, top: false });
         } catch {
           /* ignora */
         }
@@ -57,7 +74,8 @@ export async function POST(req: NextRequest) {
       nuovi = [...unici.entries()].map(([chiave, b]) => ({
         brano: b,
         chiave,
-        generi: generiBrano(lib, b),
+        // Se conosciamo già i generi dell'artista valgono quelli; altrimenti quello della ricerca che l'ha trovato.
+        generi: generiBrano(lib, b).length ? generiBrano(lib, b) : [...new Set(generiDaRicerca.get(chiave) ?? [])],
         anno: annoDi(b),
         playlist: [],
         affinita: 0,

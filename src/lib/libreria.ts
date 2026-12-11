@@ -2,6 +2,7 @@
 // con i generi degli artisti. Il risultato resta in memoria per 30 minuti.
 import { inParallelo, spotify, type Artista, type Brano, type Immagine } from "./spotify";
 import { normalizza } from "./nota";
+import { generiNoti } from "./artisti-noti";
 
 export type BranoLibreria = {
   brano: Brano;
@@ -13,7 +14,16 @@ export type BranoLibreria = {
   affinita: number; // quanto lo ascolti, 0..1
 };
 
-export type ArtistaLibreria = { id: string; nome: string; generi: string[]; immagine?: string; brani: number; top: boolean };
+export type ArtistaLibreria = {
+  id: string;
+  nome: string;
+  generi: string[];
+  /** da dove arrivano i generi: Spotify, elenco interno, dedotti dalle playlist o da una ricerca */
+  fonteGeneri?: "spotify" | "noti" | "playlist" | "ricerca";
+  immagine?: string;
+  brani: number;
+  top: boolean;
+};
 
 export type Libreria = {
   utente: { id: string; nome: string };
@@ -97,7 +107,7 @@ export async function analizzaLibreria(t: string, forza = false): Promise<Librer
       artisti.set(a.id, esistente);
     }
   }
-  const senzaGeneri = [...artisti.values()].filter((a) => !a.top).sort((a, b) => b.brani - a.brani).slice(0, 80);
+  const senzaGeneri = [...artisti.values()].filter((a) => !a.top).sort((a, b) => b.brani - a.brani).slice(0, 30);
   await inParallelo(senzaGeneri, 4, async (a) => {
     try {
       const det = await spotify.artista(t, a.id);
@@ -107,6 +117,19 @@ export async function analizzaLibreria(t: string, forza = false): Promise<Librer
       /* va bene anche senza */
     }
   });
+
+  // Spotify spesso non dà più i generi: li completiamo con l'elenco interno e poi con le playlist.
+  for (const a of artisti.values()) {
+    if (a.generi.length) a.fonteGeneri = "spotify";
+    else {
+      const noti = generiNoti(a.nome);
+      if (noti) {
+        a.generi = noti;
+        a.fonteGeneri = "noti";
+      }
+    }
+  }
+  deduciDallePlaylist(daLeggere.map((p, i) => ({ nome: p.name, brani: braniPerPlaylist[i] })), artisti);
 
   for (const x of perChiave.values()) {
     x.affinita = Math.min(1, (x.top.breve ? 0.45 : 0) + (x.top.medio ? 0.3 : 0) + (x.top.lungo ? 0.2 : 0) + (x.salvato ? 0.2 : 0) + Math.min(x.playlist.length, 3) * 0.1);
@@ -129,6 +152,52 @@ export async function analizzaLibreria(t: string, forza = false): Promise<Librer
   return lib;
 }
 
+/**
+ * Un artista senza generi prende quelli che dominano le playlist in cui compare
+ * (es. sta in "CAR MIX" dove quasi tutti gli artisti noti sono hip hop americano).
+ * Conta anche il nome della playlist, se contiene un genere ("R&B", "Rap", "Rock"...).
+ */
+export function deduciDallePlaylist(playlist: { nome: string; brani: Brano[] }[], artisti: Map<string, ArtistaLibreria>) {
+  const GENERI_NEL_NOME: [RegExp, string[]][] = [
+    [/\br\s*&\s*b\b|\brnb\b/i, ["r&b"]],
+    [/\brap\b|hip\s*-?hop|\btrap\b/i, ["hip hop", "rap"]],
+    [/\bdrill\b/i, ["drill", "hip hop"]],
+    [/\brock\b/i, ["rock"]],
+    [/\bmetal\b/i, ["metal"]],
+    [/\bedm\b|\btechno\b|\bhouse\b/i, ["edm", "house"]],
+    [/reggaeton|latin/i, ["reggaeton", "latin"]],
+    [/\bjazz\b/i, ["jazz"]],
+    [/lo-?fi/i, ["lo-fi"]],
+    [/\bindie\b/i, ["indie"]],
+  ];
+  const voti = new Map<string, Map<string, number>>(); // artista -> genere -> voti
+  const vota = (id: string, g: string, peso: number) => {
+    const m = voti.get(id) ?? new Map<string, number>();
+    m.set(g, (m.get(g) ?? 0) + peso);
+    voti.set(id, m);
+  };
+  for (const pl of playlist) {
+    const artistiPl = [...new Set(pl.brani.map((b) => b.artists[0]?.id).filter(Boolean))] as string[];
+    const noti = artistiPl.filter((id) => artisti.get(id)?.generi.length);
+    const conteggio = new Map<string, number>();
+    for (const id of noti) for (const g of new Set(artisti.get(id)!.generi)) conteggio.set(g, (conteggio.get(g) ?? 0) + 1);
+    const dominanti = noti.length >= 3 ? [...conteggio].filter(([, n]) => n / noti.length >= 0.5).map(([g]) => g) : [];
+    const dalNome = GENERI_NEL_NOME.filter(([re]) => re.test(pl.nome)).flatMap(([, g]) => g);
+    for (const id of artistiPl) {
+      if (artisti.get(id)?.generi.length) continue;
+      for (const g of dominanti) vota(id, g, 1);
+      for (const g of dalNome) vota(id, g, 2);
+    }
+  }
+  for (const [id, m] of voti) {
+    const a = artisti.get(id);
+    if (!a) continue;
+    const max = Math.max(...m.values());
+    a.generi = [...m].filter(([, v]) => v >= max * 0.6).map(([g]) => g);
+    if (a.generi.length) a.fonteGeneri = "playlist";
+  }
+}
+
 /** Generi noti dei brani di un artista (unione dei suoi artisti). */
 export function generiBrano(lib: Libreria, b: Brano): string[] {
   return [...new Set(b.artists.flatMap((a) => lib.artisti.get(a.id)?.generi ?? []))];
@@ -137,7 +206,8 @@ export function generiBrano(lib: Libreria, b: Brano): string[] {
 /** Riassunto per la pagina "Il tuo profilo musicale". */
 export function riassunto(lib: Libreria) {
   const conteggioGeneri = new Map<string, number>();
-  for (const a of lib.artisti.values()) for (const g of a.generi) conteggioGeneri.set(g, (conteggioGeneri.get(g) ?? 0) + a.brani + (a.top ? 3 : 0));
+  const PAESI = new Set(["usa", "canadian", "italian", "uk", "french", "spanish", "african", "belgian"]);
+  for (const a of lib.artisti.values()) for (const g of a.generi.filter((x) => !PAESI.has(x))) conteggioGeneri.set(g, (conteggioGeneri.get(g) ?? 0) + a.brani + (a.top ? 3 : 0));
   const decenni = new Map<number, number>();
   for (const b of lib.brani) if (b.anno) decenni.set(Math.floor(b.anno / 10) * 10, (decenni.get(Math.floor(b.anno / 10) * 10) ?? 0) + 1);
   const topArtisti = [...lib.artisti.values()].filter((a) => a.top).slice(0, 12);

@@ -59,3 +59,33 @@ test("quota esatta di nuovi, niente doppioni, rispetto della nota", () => {
   assert.ok(ids.filter((i) => i.startsWith("l")).every((i) => Number(i.slice(1)) % 2 === 1), "solo hip hop americano dalla libreria");
   assert.equal(new Set(ids).size, ids.length);
 });
+
+test("senza generi Spotify: elenco interno, playlist e riempimento con i preferiti", async () => {
+  const { generiNoti } = await import("./artisti-noti");
+  const { deduciDallePlaylist } = await import("./libreria");
+  assert.ok(generiNoti("Travis Scott")!.includes("usa"));
+  assert.ok(generiNoti("playboi carti")!.includes("hip hop"));
+  assert.ok(generiNoti("Marracash")!.includes("italian"));
+
+  // "Sconosciuto" compare in una playlist piena di rap americano noto: ne eredita i generi.
+  const art = (id: string, nome: string, generi: string[] = []) => [id, { id, nome, generi, brani: 1, top: false }] as const;
+  const artisti = new Map([art("t", "Travis Scott", generiNoti("Travis Scott")), art("f", "Future", generiNoti("Future")), art("g", "Gunna", generiNoti("Gunna")), art("x", "Sconosciuto"), art("r", "Cantante")]);
+  const b = (id: string, a: string) => ({ id, name: id, uri: id, artists: [{ id: a, name: a }] });
+  deduciDallePlaylist(
+    [
+      { nome: "CAR MIX", brani: [b("1", "t"), b("2", "f"), b("3", "g"), b("4", "x")] },
+      { nome: "R&B", brani: [b("5", "r")] },
+    ],
+    artisti,
+  );
+  assert.ok(artisti.get("x")!.generi.includes("hip hop") && artisti.get("x")!.generi.includes("usa"));
+  assert.deepEqual(artisti.get("r")!.generi, ["r&b"]);
+
+  // Nessun genere noto, nota "hiphop americano", 0% nuovi: la lista non resta vuota.
+  const palestra = ATTIVITA.find((a) => a.id === "palestra")!;
+  const lib = Array.from({ length: 20 }, (_, k) => c(`u${k}`, `ignoto${k}`, { affinita: k / 20 }));
+  const r = scegliBrani({ umore: carico, attivita: palestra, filtri: interpretaNota("hiphop americano"), libreria: lib, nuovi: [], lunghezza: 10, quotaNuovi: 0, casuale: () => 0.5 });
+  assert.equal(r.brani.length, 10);
+  assert.equal(r.brani[0].id, "u19", "prima i più ascoltati");
+  assert.ok(r.avvisi.some((a) => a.includes("più ascoltati")));
+});
