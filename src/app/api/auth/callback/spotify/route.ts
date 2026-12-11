@@ -1,25 +1,32 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
-import { scambiaCodice } from "@/lib/spotify";
+import { origineApp, scambiaCodice } from "@/lib/spotify";
 import { salvaToken } from "@/lib/sessione";
 
 export async function GET(req: NextRequest) {
-  const code = req.nextUrl.searchParams.get("code");
-  const state = req.nextUrl.searchParams.get("state");
+  const params = req.nextUrl.searchParams;
+  const code = params.get("code");
+  const state = params.get("state");
   const jar = await cookies();
   const atteso = jar.get("spotiplay_state")?.value;
   jar.delete("spotiplay_state");
 
-  const home = new URL("/", req.nextUrl.origin);
-  if (!code || !state || state !== atteso) {
-    home.searchParams.set("errore", req.nextUrl.searchParams.get("error") ?? "login");
+  const home = new URL("/", origineApp());
+  const fallisci = (motivo: string) => {
+    console.warn(`[login] non riuscito: ${motivo}`);
+    home.searchParams.set("errore", motivo);
     return NextResponse.redirect(home);
-  }
+  };
+
+  if (params.get("error")) return fallisci(`spotify-${params.get("error")}`);
+  if (!code) return fallisci("codice-mancante");
+  if (!atteso) return fallisci("stato-mancante");
+  if (state !== atteso) return fallisci("stato-diverso");
   try {
     await salvaToken(await scambiaCodice(code));
   } catch (e) {
-    console.error(e);
-    home.searchParams.set("errore", "token");
+    console.error("[login] scambio del codice fallito:", e);
+    return fallisci("token");
   }
   return NextResponse.redirect(home);
 }

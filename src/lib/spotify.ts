@@ -33,6 +33,13 @@ function env(nome: string): string {
   return v;
 }
 
+/** Origine dell'app (es. http://127.0.0.1:3000), presa dal redirect URI registrato su Spotify.
+ * Non usiamo l'host della richiesta: in sviluppo Next.js può riportare "localhost" anche se
+ * il browser è su 127.0.0.1, e i cookie dei due indirizzi sono separati. */
+export function origineApp(): string {
+  return new URL(env("SPOTIFY_REDIRECT_URI")).origin;
+}
+
 export function urlAutorizzazione(state: string): string {
   const params = new URLSearchParams({
     response_type: "code",

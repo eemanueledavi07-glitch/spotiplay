@@ -1,7 +1,8 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { cancellaToken } from "@/lib/sessione";
+import { origineApp } from "@/lib/spotify";
 
-export async function POST(req: NextRequest) {
+export async function POST() {
   await cancellaToken();
-  return NextResponse.redirect(new URL("/", req.nextUrl.origin), 303);
+  return NextResponse.redirect(new URL("/", origineApp()), 303);
 }

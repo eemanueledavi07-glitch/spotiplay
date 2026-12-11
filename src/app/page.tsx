@@ -6,6 +6,18 @@ import type { BranoScelto } from "@/lib/selezione";
 
 type Utente = { collegato: boolean; nome?: string; immagine?: string };
 
+function messaggioErrore(codice: string): string {
+  const testi: Record<string, string> = {
+    "spotify-403":
+      "Spotify ha rifiutato l'accesso. Controlla nella dashboard Spotify (User Management) che il tuo account sia tra gli utenti dell'app, e che l'account del proprietario dell'app abbia Premium.",
+    "spotify-access_denied": "Hai annullato l'accesso su Spotify.",
+    "stato-mancante": "Il login è partito da un indirizzo diverso. Apri l'app da http://127.0.0.1:3000 e riprova.",
+    "stato-diverso": "Il login è scaduto o è stato aperto due volte. Riprova.",
+    token: "Spotify non ha accettato le credenziali. Controlla Client ID, Client Secret e redirect URI in .env.local.",
+  };
+  return testi[codice] ?? `Accesso a Spotify non riuscito (${codice}).`;
+}
+
 function Scelte({ titolo, opzioni, valore, onChange }: { titolo: string; opzioni: Opzione[]; valore: string; onChange: (id: string) => void }) {
   return (
     <fieldset className="space-y-3">
@@ -46,9 +58,10 @@ export default function Home() {
     fetch("/api/me")
       .then((r) => r.json())
       .catch(() => ({ collegato: false }))
-      .then((u: Utente) => {
+      .then((u: Utente & { errore?: string }) => {
         setUtente(u);
-        if (e) setErrore(`Accesso a Spotify non riuscito (${e}).`);
+        const motivo = u.errore ?? e;
+        if (motivo) setErrore(messaggioErrore(motivo));
       });
   }, []);
 
