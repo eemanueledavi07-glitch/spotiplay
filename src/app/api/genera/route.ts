@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { accessToken } from "@/lib/sessione";
 import { ErroreSpotify } from "@/lib/spotify";
-import { ATTIVITA, UMORI, trovaOpzione } from "@/lib/contesto";
-import { interpretaNota } from "@/lib/nota";
+import { ATTIVITA, UMORI, combina, trovaOpzione } from "@/lib/contesto";
+import { combinaRifiniture } from "@/lib/nota";
 import { analizzaLibreria, generiBrano, immaginePiccola } from "@/lib/libreria";
 import { scegliBrani, type Candidato } from "@/lib/selezione";
 import { sondaGeneri } from "@/lib/sonda";
@@ -16,13 +16,18 @@ export async function POST(req: NextRequest) {
   if (!t) return NextResponse.json({ errore: "Non sei collegato a Spotify" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
-  const umore = trovaOpzione(UMORI, body.umore);
+  // Fino a due umori (es. Carico + Felice), combinati in uno.
+  const idUmori: string[] = Array.isArray(body.umori) ? body.umori.slice(0, 2) : [body.umore];
+  const umore = combina(idUmori.map((id) => trovaOpzione(UMORI, id)).filter((x): x is NonNullable<typeof x> => !!x));
   const attivita = trovaOpzione(ATTIVITA, body.attivita);
   if (!umore || !attivita) return NextResponse.json({ errore: "Scegli umore e attività" }, { status: 400 });
   const nota = typeof body.nota === "string" ? body.nota.slice(0, 80) : "";
   const quota = typeof body.quotaNuovi === "number" ? Math.min(1, Math.max(0, body.quotaNuovi)) : 0.3;
   const lunghezza = [15, 30, 50].includes(body.lunghezza) ? body.lunghezza : 30;
-  const filtri = interpretaNota(nota);
+  // Fino a due rifiniture scelte con i suggerimenti, più il testo libero.
+  const rifiniture: string[] = Array.isArray(body.rifiniture) ? body.rifiniture.filter((x: unknown) => typeof x === "string").slice(0, 2) : [];
+  const filtri = combinaRifiniture(rifiniture, nota);
+  const notaCompleta = filtri.testo;
 
   const inizio = Date.now();
   const tempo = (fase: string) => console.log(`[genera] ${fase}: ${((Date.now() - inizio) / 1000).toFixed(1)} s`);
@@ -48,7 +53,7 @@ export async function POST(req: NextRequest) {
     // poi leggiamo i generi dei loro artisti per scartare quelli fuori tema.
     // Stessa richiesta = stessa playlist (nello stesso giorno); "Rigenera" passa una variante diversa.
     const variante = Number.isInteger(body.variante) ? body.variante : 0;
-    const rnd = casualeDa([umore.id, attivita.id, nota.trim().toLowerCase(), lunghezza, quota, variante, new Date().toDateString()].join("|"));
+    const rnd = casualeDa([umore.id, attivita.id, notaCompleta.toLowerCase(), lunghezza, quota, variante, new Date().toDateString()].join("|"));
     const nuovi: Candidato[] = await cercaNuovi(t, lib, filtri, umore, attivita, Math.round(lunghezza * quota), rnd);
     tempo("brani nuovi cercati");
 
@@ -59,7 +64,7 @@ export async function POST(req: NextRequest) {
     if (geminiAttivo()) {
       try {
         const preferiti = [...lib.artisti.values()].filter((a) => a.top).map((a) => a.nome);
-        const g = await sceltaConGemini(t, ingresso, nota, preferiti, r);
+        const g = await sceltaConGemini(t, ingresso, notaCompleta, preferiti, r);
         tempo("Gemini ha scelto");
         return NextResponse.json({ ...g, nota: filtri.capito, motore: "gemini" });
       } catch (e) {

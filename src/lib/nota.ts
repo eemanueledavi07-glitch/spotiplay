@@ -9,7 +9,38 @@ export type Filtri = {
   ricerche: string[]; // query per la ricerca Spotify dei brani nuovi
   generiBase: string[]; // generi "puri" riconosciuti (es. "hip hop"), senza provenienza
   capito: string[]; // descrizione leggibile di cosa è stato riconosciuto
+  alternative?: Filtri[]; // due rifiniture incompatibili (es. due generi): basta rispettarne una
 };
+
+/** true se la nota pone dei vincoli (genere, epoca, parole), anche tramite alternative. */
+export function haVincoli(f: Filtri): boolean {
+  return f.generi.length > 0 || !!f.anni || f.parole.length > 0 || !!f.alternative?.some(haVincoli);
+}
+
+/**
+ * Combina fino a due rifiniture scelte (es. "hip hop americano" e "anni 90") più il testo libero.
+ * Se riguardano aspetti diversi (genere + epoca) valgono insieme; se sono due generi o due provenienze
+ * (es. "rap italiano" e "hip hop americano") basta rispettarne una.
+ */
+export function combinaRifiniture(scelte: string[], testo: string): Filtri {
+  const pezzi = scelte.map((s) => s.trim()).filter(Boolean).slice(0, 2);
+  const libero = testo.trim();
+  if (pezzi.length < 2) return interpretaNota([...pezzi, libero].filter(Boolean).join(" "));
+  const [a, b] = pezzi.map((p) => interpretaNota(p));
+  const conGeneri = (f: Filtri) => f.generi.length > 0;
+  if (!(conGeneri(a) && conGeneri(b))) return interpretaNota([...pezzi, libero].filter(Boolean).join(" "));
+  const alternative = pezzi.map((p) => interpretaNota([p, libero].filter(Boolean).join(" ")));
+  return {
+    testo: [pezzi.join(" oppure "), libero].filter(Boolean).join(", "),
+    generi: [],
+    escludiGeneri: [],
+    parole: [],
+    ricerche: alternative.flatMap((f) => f.ricerche),
+    generiBase: [...new Set(alternative.flatMap((f) => f.generiBase))],
+    capito: [alternative.map((f) => f.capito.join(" ")).join(" oppure ")],
+    alternative,
+  };
+}
 
 const norm = (s: string) =>
   s
@@ -142,6 +173,12 @@ export function valutaNota(
   f: Filtri,
   b: { generi: string[]; anno?: number; testo: string },
 ): { ok: boolean; punti: number; sconosciuto: boolean } {
+  if (f.alternative?.length) {
+    // Vale la migliore delle alternative: prima quelle rispettate con certezza.
+    const esiti = f.alternative.map((x) => valutaNota(x, b)).filter((e) => e.ok);
+    if (!esiti.length) return { ok: false, punti: 0, sconosciuto: false };
+    return esiti.sort((x, y) => Number(x.sconosciuto) - Number(y.sconosciuto) || y.punti - x.punti)[0];
+  }
   let punti = 0;
   let sconosciuto = false;
   const generi = b.generi.map((g) => ` ${g.toLowerCase()} `);

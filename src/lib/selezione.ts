@@ -2,7 +2,7 @@
 // più una quota esatta di brani nuovi trovati con la ricerca Spotify. Funzione pura.
 import type { Brano } from "./spotify";
 import type { Opzione } from "./contesto";
-import { valutaNota, normalizza, type Filtri } from "./nota";
+import { haVincoli, valutaNota, normalizza, type Filtri } from "./nota";
 
 export type BranoScelto = {
   id: string;
@@ -75,7 +75,7 @@ export function valuta(c: Candidato, i: Pick<Ingresso, "umore" | "attivita" | "f
 
   // 3. La nota.
   const f = i.filtri;
-  const conNota = f.generi.length > 0 || !!f.anni || f.parole.length > 0;
+  const conNota = haVincoli(f);
   const testo = normalizza([c.brano.name, c.brano.album?.name ?? "", ...c.brano.artists.map((a) => a.name), ...c.playlist].join(" "));
   const n = conNota ? valutaNota(f, { generi: c.generi, anno: c.anno, testo }) : { ok: true, punti: 0, sconosciuto: false };
   if (!n.ok) return { ...c, punti: -1, livello: 5, motivi };
@@ -185,8 +185,10 @@ export function scegliBrani(i: Ingresso): Risultato {
         ? `Nella tua libreria ho trovato solo ${daLibreria.length} brani adatti. Aumenta i brani nuovi per arrivare a ${n}.`
         : `Ho trovato solo ${daLibreria.length + daNuovi.length} brani adatti su ${n}.`,
     );
+    if (daLibreria.length + daNuovi.length < n / 3 && haVincoli(i.filtri))
+      avvisi.push("Le rifiniture scelte insieme sono molto strette: prova a toglierne una o a sceglierne di più larghe.");
   }
-  if (i.filtri.testo && i.filtri.capito.length === 0) avvisi.push(`Non ho capito la nota "${i.filtri.testo}".`);
+  if (i.filtri.testo && i.filtri.capito.filter(Boolean).length === 0) avvisi.push(`Non ho capito la nota "${i.filtri.testo}".`);
 
   // Distribuisce i nuovi lungo la lista.
   const a = daLibreria.map((x) => converti(x, "libreria"));

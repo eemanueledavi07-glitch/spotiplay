@@ -12,6 +12,7 @@ import { soloLatino } from "./casuale";
 type Artista = { id?: string; nome: string; generi: string[]; tuo: boolean; punti: number };
 
 function adatto(a: { nome: string; generi: string[] }, filtri: Filtri, umore: Opzione, attivita: Opzione): number {
+  if (filtri.alternative?.length) return Math.max(...filtri.alternative.map((f) => adatto(a, f, umore, attivita)));
   const conNota = filtri.generi.length > 0 || !!filtri.anni;
   if (conNota) {
     const n = valutaNota({ ...filtri, anni: undefined, parole: [] }, { generi: a.generi, testo: "" });

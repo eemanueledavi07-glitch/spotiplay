@@ -102,3 +102,24 @@ test("alfabeto e casualità riproducibile", async () => {
   assert.deepEqual(x, [b(), b(), b()]);
   assert.notDeepEqual(x, [c(), c(), c()]);
 });
+
+test("due rifiniture e due umori", async () => {
+  const { combinaRifiniture } = await import("./nota");
+  const { combina } = await import("./contesto");
+  // Aspetti diversi: valgono insieme.
+  const insieme = combinaRifiniture(["hip hop americano", "anni 90"], "");
+  assert.deepEqual(insieme.anni, [1990, 1999]);
+  assert.equal(valutaNota(insieme, { generi: ["east coast hip hop", "usa"], anno: 1994, testo: "" }).ok, true);
+  assert.equal(valutaNota(insieme, { generi: ["east coast hip hop", "usa"], anno: 2015, testo: "" }).ok, false);
+  // Due generi/provenienze: basta una.
+  const oppure = combinaRifiniture(["rap italiano", "hip hop americano"], "");
+  assert.ok(oppure.alternative?.length === 2);
+  assert.equal(valutaNota(oppure, { generi: ["italian hip hop", "italian"], testo: "" }).ok, true);
+  assert.equal(valutaNota(oppure, { generi: ["west coast rap", "usa"], testo: "" }).ok, true);
+  assert.equal(valutaNota(oppure, { generi: ["edm"], testo: "" }).ok, false);
+
+  const felice = UMORI.find((u) => u.id === "felice")!;
+  const doppio = combina([carico, felice])!;
+  assert.equal(doppio.etichetta, "Carico + Felice");
+  assert.ok(doppio.generi.includes("metal") && doppio.generi.includes("disco"));
+});

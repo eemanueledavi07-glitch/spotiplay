@@ -1,57 +1,39 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ATTIVITA, UMORI, trovaOpzione, type Opzione } from "@/lib/contesto";
+import {
+  ATTIVITA,
+  UMORI,
+  combina,
+  trovaOpzione,
+  type Opzione,
+} from "@/lib/contesto";
+import { Card, Chip, Passo } from "@/components/Scelte";
 import type { Riassunto } from "@/lib/libreria";
 import { Profilo, ProfiloSkeleton } from "@/components/Profilo";
 import { Risultati, type DatiRisultato } from "@/components/Risultati";
 
-type Utente = { collegato: boolean; nome?: string; immagine?: string; errore?: string };
-
-const SUGGERIMENTI = ["hip hop americano", "rap italiano", "anni 90", "anni 2000", "old school", "uscite recenti", "rock", "elettronica"];
+type Utente = {
+  collegato: boolean;
+  nome?: string;
+  immagine?: string;
+  errore?: string;
+};
 
 function messaggioErrore(codice: string): string {
   const testi: Record<string, string> = {
     "spotify-403":
       "Spotify ha rifiutato l'accesso. Controlla nella dashboard Spotify (User Management) che il tuo account sia tra gli utenti dell'app, e che il proprietario dell'app abbia Premium.",
     "spotify-access_denied": "Hai annullato l'accesso su Spotify.",
-    "nuovi-permessi": "Spotiplay ora legge anche le tue playlist: accedi di nuovo per dare il permesso.",
-    "stato-mancante": "Il login è partito da un indirizzo diverso. Apri l'app da http://127.0.0.1:3000 e riprova.",
+    "nuovi-permessi":
+      "Spotiplay ora legge anche le tue playlist: accedi di nuovo per dare il permesso.",
+    "stato-mancante":
+      "Il login è partito da un indirizzo diverso. Apri l'app da http://127.0.0.1:3000 e riprova.",
     "stato-diverso": "Il login è scaduto o è stato aperto due volte. Riprova.",
-    token: "Spotify non ha accettato le credenziali. Controlla Client ID, Client Secret e redirect URI in .env.local.",
+    token:
+      "Spotify non ha accettato le credenziali. Controlla Client ID, Client Secret e redirect URI in .env.local.",
   };
   return testi[codice] ?? `Accesso a Spotify non riuscito (${codice}).`;
-}
-
-function Griglia({ titolo, numero, opzioni, valore, onChange }: { titolo: string; numero: number; opzioni: Opzione[]; valore: string; onChange: (id: string) => void }) {
-  return (
-    <fieldset>
-      <legend className="mb-3 flex items-center gap-2 text-sm font-semibold text-neutral-300">
-        <span className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-xs">{numero}</span>
-        {titolo}
-      </legend>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {opzioni.map((o) => {
-          const attivo = valore === o.id;
-          return (
-            <button
-              key={o.id}
-              type="button"
-              onClick={() => onChange(o.id)}
-              aria-pressed={attivo}
-              className={`group relative overflow-hidden rounded-2xl border p-4 text-left transition ${
-                attivo ? "border-transparent text-white shadow-lg" : "border-white/10 bg-white/[0.03] hover:border-white/25"
-              }`}
-            >
-              {attivo && <span className={`absolute inset-0 bg-gradient-to-br ${o.colore}`} />}
-              <span className="relative block text-2xl">{o.emoji}</span>
-              <span className="relative mt-1 block font-semibold">{o.etichetta}</span>
-            </button>
-          );
-        })}
-      </div>
-    </fieldset>
-  );
 }
 
 export default function Home() {
@@ -60,8 +42,9 @@ export default function Home() {
   const [profilo, setProfilo] = useState<Riassunto | null>(null);
   const [caricoProfilo, setCaricoProfilo] = useState(false);
 
-  const [umore, setUmore] = useState("");
+  const [umori, setUmori] = useState<string[]>([]);
   const [attivita, setAttivita] = useState("");
+  const [rifiniture, setRifiniture] = useState<string[]>([]);
   const [nota, setNota] = useState("");
   const [quota, setQuota] = useState(20);
   const [lunghezza, setLunghezza] = useState(30);
@@ -103,7 +86,11 @@ export default function Home() {
       });
   }, [caricaProfilo]);
 
-  const u = trovaOpzione(UMORI, umore);
+  const u = combina(
+    umori.map((id) => trovaOpzione(UMORI, id)).filter((o): o is Opzione => !!o),
+  );
+  const pronto = umori.length > 0 && !!attivita;
+  const extra = [...rifiniture, nota.trim()].filter(Boolean);
   const a = trovaOpzione(ATTIVITA, attivita);
 
   async function genera() {
@@ -113,8 +100,18 @@ export default function Home() {
     setInAscolto(null);
     setSecondi(0);
     // Stesse scelte = stessa playlist; premendo di nuovo "Rigenera" si chiede una variante diversa.
-    const chiave = [umore, attivita, nota.trim().toLowerCase(), quota, lunghezza].join("|");
-    const variante = chiave === ultimaRichiesta.current.chiave ? ultimaRichiesta.current.variante + 1 : 0;
+    const chiave = [
+      umori.join("+"),
+      attivita,
+      rifiniture.join("+"),
+      nota.trim().toLowerCase(),
+      quota,
+      lunghezza,
+    ].join("|");
+    const variante =
+      chiave === ultimaRichiesta.current.chiave
+        ? ultimaRichiesta.current.variante + 1
+        : 0;
     ultimaRichiesta.current = { chiave, variante };
     const controllo = new AbortController();
     annulla.current = controllo;
@@ -124,17 +121,39 @@ export default function Home() {
       const r = await fetch("/api/genera", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ umore, attivita, nota, quotaNuovi: quota / 100, lunghezza, variante }),
+        body: JSON.stringify({
+          umori,
+          attivita,
+          rifiniture,
+          nota,
+          quotaNuovi: quota / 100,
+          lunghezza,
+          variante,
+        }),
         signal: controllo.signal,
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.errore);
       setRisultato(j);
-      setNomePlaylist(`${u?.etichetta} · ${a?.etichetta}${nota.trim() ? ` · ${nota.trim()}` : ""}`);
-      setTimeout(() => document.getElementById("risultati")?.scrollIntoView({ behavior: "smooth" }), 50);
+      setNomePlaylist(
+        [u?.etichetta, a?.etichetta, extra.join(" + ")]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      setTimeout(
+        () =>
+          document
+            .getElementById("risultati")
+            ?.scrollIntoView({ behavior: "smooth" }),
+        50,
+      );
     } catch (e) {
       if (controllo.signal.aborted)
-        setErrore(controllo.signal.reason === "tempo" ? "Ci sta mettendo troppo. Riprova tra poco, oppure togli i brani nuovi per fare prima." : "Annullato.");
+        setErrore(
+          controllo.signal.reason === "tempo"
+            ? "Ci sta mettendo troppo. Riprova tra poco, oppure togli i brani nuovi per fare prima."
+            : "Annullato.",
+        );
       else setErrore(e instanceof Error ? e.message : "Errore");
     } finally {
       clearInterval(orologio);
@@ -145,7 +164,15 @@ export default function Home() {
   }
 
   const fase =
-    secondi < 3 ? "Leggo la tua libreria…" : secondi < 8 ? "Capisco i generi dei tuoi artisti…" : secondi < 14 ? "Cerco i brani giusti…" : secondi < 30 ? "Scelgo e metto in ordine i brani…" : "Ci vuole un po' più del solito…";
+    secondi < 3
+      ? "Leggo la tua libreria…"
+      : secondi < 8
+        ? "Capisco i generi dei tuoi artisti…"
+        : secondi < 14
+          ? "Cerco i brani giusti…"
+          : secondi < 30
+            ? "Scelgo e metto in ordine i brani…"
+            : "Ci vuole un po' più del solito…";
 
   async function salva() {
     if (!risultato?.brani.length) return;
@@ -154,7 +181,10 @@ export default function Home() {
       const r = await fetch("/api/playlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: nomePlaylist, uris: risultato.brani.map((b) => b.uri) }),
+        body: JSON.stringify({
+          nome: nomePlaylist,
+          uris: risultato.brani.map((b) => b.uri),
+        }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.errore);
@@ -170,21 +200,42 @@ export default function Home() {
 
   return (
     <div className="relative min-h-screen overflow-x-hidden text-neutral-100">
-      <div className={`pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-to-br ${sfondo} opacity-25 blur-3xl transition-all duration-700`} />
+      <div
+        className={`pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-to-br ${sfondo} opacity-25 blur-3xl transition-all duration-700`}
+      />
 
-      <main className={`relative mx-auto w-full max-w-6xl px-5 py-8 ${inAscolto ? "pb-32" : ""}`}>
+      <main
+        className={`relative mx-auto w-full max-w-6xl px-5 py-8 ${inAscolto ? "pb-32" : ""}`}
+      >
         <header className="mb-10 flex items-center justify-between">
-          <h1 className="text-2xl font-black tracking-tight">
-            Spoti<span className="text-green-400">play</span>
+          <h1 className="flex items-center gap-2.5 text-2xl font-black tracking-tight">
+            <span
+              className={`grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br ${sfondo} text-lg shadow-lg transition-all duration-700`}
+            >
+              ♫
+            </span>
+            <span>
+              Spoti<span className="text-green-400">play</span>
+            </span>
           </h1>
           {utente?.collegato && (
-            <form action="/api/auth/logout" method="post" className="flex items-center gap-3 text-sm text-neutral-400">
+            <form
+              action="/api/auth/logout"
+              method="post"
+              className="flex items-center gap-3 text-sm text-neutral-400"
+            >
               {utente.immagine && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={utente.immagine} alt="" className="h-8 w-8 rounded-full object-cover" />
+                <img
+                  src={utente.immagine}
+                  alt=""
+                  className="h-8 w-8 rounded-full object-cover"
+                />
               )}
               <span className="hidden sm:inline">{utente.nome}</span>
-              <button className="rounded-full border border-white/15 px-3 py-1 hover:bg-white/10">Esci</button>
+              <button className="rounded-full border border-white/15 px-3 py-1 hover:bg-white/10">
+                Esci
+              </button>
             </form>
           )}
         </header>
@@ -205,80 +256,159 @@ export default function Home() {
             <h2 className="text-4xl font-black leading-tight sm:text-6xl">
               La musica giusta
               <br />
-              <span className="bg-gradient-to-r from-green-300 to-emerald-500 bg-clip-text text-transparent">per questo momento.</span>
+              <span className="bg-gradient-to-r from-green-300 to-emerald-500 bg-clip-text text-transparent">
+                per questo momento.
+              </span>
             </h2>
             <p className="mx-auto mt-5 max-w-lg text-lg text-neutral-400">
-              Dimmi come ti senti e cosa stai facendo. Spotiplay legge i tuoi ascolti e le tue playlist e prepara la lista giusta, con qualche scoperta se vuoi.
+              Dimmi come ti senti e cosa stai facendo. Spotiplay legge i tuoi
+              ascolti e le tue playlist e prepara la lista giusta, con qualche
+              scoperta se vuoi.
             </p>
-            <a href="/api/auth/login" className="mt-8 inline-block rounded-full bg-green-500 px-8 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 hover:bg-green-400">
+            <a
+              href="/api/auth/login"
+              className="mt-8 inline-block rounded-full bg-green-500 px-8 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 hover:bg-green-400"
+            >
               Accedi con Spotify
             </a>
           </section>
         ) : (
           <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
             <div className="space-y-8">
-              <section className="space-y-8 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-7">
-                <Griglia numero={1} titolo="Come ti senti?" opzioni={UMORI} valore={umore} onChange={setUmore} />
-                <Griglia numero={2} titolo="Cosa stai facendo?" opzioni={ATTIVITA} valore={attivita} onChange={setAttivita} />
+              <section className="space-y-9 rounded-[2rem] bg-white/[0.03] p-5 shadow-2xl shadow-black/30 ring-1 ring-white/10 backdrop-blur sm:p-8">
+                <Passo
+                  numero={1}
+                  titolo="Come ti senti?"
+                  nota="fino a 2, si mescolano"
+                >
+                  <Card
+                    opzioni={UMORI}
+                    scelte={umori}
+                    onChange={setUmori}
+                    max={2}
+                  />
+                </Passo>
+                <Passo numero={2} titolo="Cosa stai facendo?">
+                  <Card
+                    opzioni={ATTIVITA}
+                    scelte={attivita ? [attivita] : []}
+                    onChange={(s) => setAttivita(s[0] ?? "")}
+                  />
+                </Passo>
 
-                <div>
-                  <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-neutral-300">
-                    <span className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-xs">3</span>
-                    Rifinisci <span className="font-normal text-neutral-500">(facoltativo)</span>
-                  </p>
+                <Passo
+                  numero={3}
+                  titolo="Rifinisci"
+                  nota="facoltativo · fino a 2"
+                >
+                  <Chip scelte={rifiniture} onChange={setRifiniture} max={2} />
                   <input
                     value={nota}
                     onChange={(e) => setNota(e.target.value)}
-                    placeholder="Genere, provenienza, epoca, artista… es. hip hop americano anni 90"
-                    className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 outline-none placeholder:text-neutral-600 focus:border-green-500/60"
+                    placeholder="Oppure scrivi tu: artista, genere, epoca… es. Travis Scott, trap anni 2010"
+                    className="mt-3 w-full rounded-2xl bg-black/30 px-4 py-3 outline-none ring-1 ring-white/10 placeholder:text-neutral-600 focus:ring-2 focus:ring-green-500/60"
                   />
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {SUGGERIMENTI.map((s) => (
-                      <button key={s} onClick={() => setNota(s)} className="rounded-full border border-white/10 px-3 py-1 text-xs text-neutral-400 hover:border-white/30 hover:text-neutral-200">
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-
+                  {rifiniture.length === 2 && (
+                    <p className="mt-2 text-xs text-neutral-500">
+                      Due generi diversi si alternano nella playlist; un genere
+                      più un&apos;epoca (es. rap italiano + anni 90) valgono
+                      insieme.
+                    </p>
+                  )}
                   <div className="mt-6 grid gap-6 sm:grid-cols-2">
                     <label className="block text-sm">
                       <span className="flex justify-between text-neutral-400">
                         <span>Brani nuovi da scoprire</span>
-                        <span className="font-semibold tabular-nums text-neutral-200">{quota}%</span>
+                        <span className="font-semibold tabular-nums text-neutral-200">
+                          {quota}%
+                        </span>
                       </span>
-                      <input type="range" min={0} max={100} step={10} value={quota} onChange={(e) => setQuota(+e.target.value)} className="mt-2 w-full accent-green-500" />
-                      <span className="text-xs text-neutral-500">{quota === 0 ? "Solo brani della tua libreria" : quota === 100 ? "Solo brani che non hai mai salvato" : "Il resto arriva dai tuoi ascolti"}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={10}
+                        value={quota}
+                        onChange={(e) => setQuota(+e.target.value)}
+                        className="mt-2 w-full accent-green-500"
+                      />
+                      <span className="text-xs text-neutral-500">
+                        {quota === 0
+                          ? "Solo brani della tua libreria"
+                          : quota === 100
+                            ? "Solo brani che non hai mai salvato"
+                            : "Il resto arriva dai tuoi ascolti"}
+                      </span>
                     </label>
                     <div className="text-sm">
                       <span className="text-neutral-400">Lunghezza</span>
                       <div className="mt-2 inline-flex rounded-full bg-black/30 p-1">
                         {[15, 30, 50].map((n) => (
-                          <button key={n} onClick={() => setLunghezza(n)} className={`rounded-full px-4 py-1.5 ${lunghezza === n ? "bg-white text-black" : "text-neutral-400 hover:text-white"}`}>
+                          <button
+                            key={n}
+                            onClick={() => setLunghezza(n)}
+                            className={`rounded-full px-4 py-1.5 ${lunghezza === n ? "bg-white text-black" : "text-neutral-400 hover:text-white"}`}
+                          >
                             {n} brani
                           </button>
                         ))}
                       </div>
                     </div>
                   </div>
-                </div>
+                </Passo>
+
+                {pronto && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-black/25 px-4 py-3 text-sm text-neutral-300 ring-1 ring-white/5">
+                    <span className="text-neutral-500">La tua playlist:</span>
+                    <span
+                      className={`rounded-full bg-gradient-to-r ${u?.colore} px-3 py-1 font-semibold text-white`}
+                    >
+                      {u?.emoji} {u?.etichetta}
+                    </span>
+                    <span className="rounded-full bg-white/10 px-3 py-1 font-semibold">
+                      {a?.emoji} {a?.etichetta}
+                    </span>
+                    {extra.map((x) => (
+                      <span
+                        key={x}
+                        className="rounded-full bg-white/10 px-3 py-1"
+                      >
+                        {x}
+                      </span>
+                    ))}
+                    <span className="ml-auto text-xs text-neutral-500">
+                      {lunghezza} brani · {quota}% nuovi
+                    </span>
+                  </div>
+                )}
 
                 {generando ? (
                   <div className="flex items-center gap-3 rounded-full border border-green-500/40 bg-green-500/10 py-3 pl-5 pr-3">
                     <span className="h-5 w-5 animate-spin rounded-full border-2 border-green-400 border-t-transparent" />
                     <span className="flex-1 text-sm text-green-100">
-                      {fase} <span className="tabular-nums text-green-300/70">{secondi} s</span>
+                      {fase}{" "}
+                      <span className="tabular-nums text-green-300/70">
+                        {secondi} s
+                      </span>
                     </span>
-                    <button onClick={() => annulla.current?.abort("utente")} className="rounded-full px-4 py-1.5 text-sm text-neutral-300 hover:bg-white/10">
+                    <button
+                      onClick={() => annulla.current?.abort("utente")}
+                      className="rounded-full px-4 py-1.5 text-sm text-neutral-300 hover:bg-white/10"
+                    >
                       Annulla
                     </button>
                   </div>
                 ) : (
                   <button
                     onClick={genera}
-                    disabled={!umore || !attivita}
-                    className="w-full rounded-full bg-green-500 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 transition enabled:hover:bg-green-400 disabled:opacity-40"
+                    disabled={!pronto}
+                    className={`w-full rounded-full py-4 text-lg font-bold shadow-xl transition enabled:hover:scale-[1.01] enabled:hover:brightness-110 disabled:opacity-40 ${pronto ? `bg-gradient-to-r ${u?.colore ?? "from-green-400 to-emerald-600"} text-white shadow-black/40` : "bg-white/10 text-neutral-300"}`}
                   >
-                    {!umore || !attivita ? "Scegli umore e attività" : risultato ? "Rigenera" : "Crea la mia playlist"}
+                    {!pronto
+                      ? "Scegli umore e attività"
+                      : risultato
+                        ? "Rigenera"
+                        : "Crea la mia playlist"}
                   </button>
                 )}
               </section>
@@ -290,7 +420,12 @@ export default function Home() {
                     colore={sfondo}
                     nome={nomePlaylist}
                     setNome={setNomePlaylist}
-                    onRimuovi={(id) => setRisultato({ ...risultato, brani: risultato.brani.filter((b) => b.id !== id) })}
+                    onRimuovi={(id) =>
+                      setRisultato({
+                        ...risultato,
+                        brani: risultato.brani.filter((b) => b.id !== id),
+                      })
+                    }
                     onAscolta={setInAscolto}
                     inAscolto={inAscolto}
                     onSalva={salva}
@@ -302,7 +437,15 @@ export default function Home() {
             </div>
 
             <div className="lg:sticky lg:top-6 lg:self-start">
-              {profilo ? <Profilo p={profilo} onAggiorna={() => caricaProfilo(true)} aggiornando={caricoProfilo} /> : <ProfiloSkeleton />}
+              {profilo ? (
+                <Profilo
+                  p={profilo}
+                  onAggiorna={() => caricaProfilo(true)}
+                  aggiornando={caricoProfilo}
+                />
+              ) : (
+                <ProfiloSkeleton />
+              )}
             </div>
           </div>
         )}
@@ -319,7 +462,11 @@ export default function Home() {
               loading="lazy"
               title="Anteprima"
             />
-            <button onClick={() => setInAscolto(null)} className="rounded-full p-2 text-neutral-400 hover:bg-white/10" aria-label="Chiudi lettore">
+            <button
+              onClick={() => setInAscolto(null)}
+              className="rounded-full p-2 text-neutral-400 hover:bg-white/10"
+              aria-label="Chiudi lettore"
+            >
               ✕
             </button>
           </div>
