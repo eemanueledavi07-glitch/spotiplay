@@ -109,7 +109,9 @@ Richiesta dell'utente: ${o.nota.trim() || "(nessuna)"}
 Regole:
 - Esattamente ${o.quantiLibreria} brani di tipo "libreria", scelti SOLO dalla lista qui sotto, indicando il numero (campo n).
 - Esattamente ${o.quantiNuovi} brani di tipo "nuovo": brani reali, esistenti su Spotify, che NON sono nella lista, adatti al momento e ai gusti dell'utente.
-- Rispetta la richiesta dell'utente alla lettera (genere, provenienza degli artisti, epoca). Usa ciò che sai degli artisti.
+- Rispetta la richiesta dell'utente alla lettera (genere, provenienza degli artisti, epoca). Usa ciò che sai degli artisti:
+  se chiede "americano", solo artisti statunitensi (o canadesi molto legati alla scena USA, come Drake); niente artisti di altri paesi.
+- I brani nuovi devono essere famosi o comunque coerenti con gli artisti preferiti dell'utente, mai brani sconosciuti a caso.
 - Scegli in base all'energia e all'atmosfera adatte a umore e attività.
 - Varietà: al massimo 2 brani dello stesso artista principale. Niente doppioni (stesso brano in versioni diverse).
 - Ordina la lista per un buon flusso di ascolto.
@@ -138,7 +140,7 @@ ${righe.join("\n")}`;
           config: {
             responseMimeType: "application/json",
             responseJsonSchema: SCHEMA,
-            temperature: 0.8,
+            temperature: 0.4,
             ...(thinkingConfig ? { thinkingConfig } : {}),
             abortSignal: AbortSignal.timeout(tempoMax),
           },

@@ -89,3 +89,16 @@ test("senza generi Spotify: elenco interno, playlist e riempimento con i preferi
   assert.equal(r.brani[0].id, "u19", "prima i più ascoltati");
   assert.ok(r.avvisi.some((a) => a.includes("più ascoltati")));
 });
+
+test("alfabeto e casualità riproducibile", async () => {
+  const { soloLatino, casualeDa } = await import("./casuale");
+  assert.ok(soloLatino("Pokémon – Ça va, Señor 2024"));
+  assert.equal(soloLatino("Мой рэп"), false);
+  assert.equal(soloLatino("東京"), false);
+  const a = casualeDa("carico|palestra|0");
+  const b = casualeDa("carico|palestra|0");
+  const c = casualeDa("carico|palestra|1");
+  const x = [a(), a(), a()];
+  assert.deepEqual(x, [b(), b(), b()]);
+  assert.notDeepEqual(x, [c(), c(), c()]);
+});

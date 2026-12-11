@@ -70,6 +70,7 @@ export default function Home() {
   const [generando, setGenerando] = useState(false);
   const [secondi, setSecondi] = useState(0);
   const annulla = useRef<AbortController | null>(null);
+  const ultimaRichiesta = useRef({ chiave: "", variante: 0 });
   const [nomePlaylist, setNomePlaylist] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [urlPlaylist, setUrlPlaylist] = useState<string | null>(null);
@@ -111,6 +112,10 @@ export default function Home() {
     setUrlPlaylist(null);
     setInAscolto(null);
     setSecondi(0);
+    // Stesse scelte = stessa playlist; premendo di nuovo "Rigenera" si chiede una variante diversa.
+    const chiave = [umore, attivita, nota.trim().toLowerCase(), quota, lunghezza].join("|");
+    const variante = chiave === ultimaRichiesta.current.chiave ? ultimaRichiesta.current.variante + 1 : 0;
+    ultimaRichiesta.current = { chiave, variante };
     const controllo = new AbortController();
     annulla.current = controllo;
     const orologio = setInterval(() => setSecondi((x) => x + 1), 1000);
@@ -119,7 +124,7 @@ export default function Home() {
       const r = await fetch("/api/genera", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ umore, attivita, nota, quotaNuovi: quota / 100, lunghezza }),
+        body: JSON.stringify({ umore, attivita, nota, quotaNuovi: quota / 100, lunghezza, variante }),
         signal: controllo.signal,
       });
       const j = await r.json();

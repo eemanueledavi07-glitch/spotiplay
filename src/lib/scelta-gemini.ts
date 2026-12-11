@@ -4,6 +4,7 @@ import { entro, inParallelo, spotify, type Brano } from "./spotify";
 import { chiaveBrano, annoDi, immaginePiccola } from "./libreria";
 import { normalizza } from "./nota";
 import { proponiConGemini } from "./gemini";
+import { soloLatino } from "./casuale";
 import { ordina, valuta, type BranoScelto, type Ingresso, type Risultato } from "./selezione";
 
 const stessoArtista = (a: string, b: string) => {
@@ -24,7 +25,7 @@ export async function sceltaConGemini(
   const quantiLibreria = n - quantiNuovi;
 
   // Ai brani dell'utente passiamo i più promettenti secondo le regole (scartati esclusi).
-  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), Math.random, 4).slice(0, 120);
+  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), i.casuale ?? Math.random, 4).slice(0, 120);
   const perId = new Map(valutati.map((v) => [v.brano.id, v]));
 
   const proposta = await proponiConGemini({
@@ -77,6 +78,7 @@ export async function sceltaConGemini(
     } else if (x.tipo === "nuovo") {
       const b = nuoviTrovati.get(x);
       if (!b || chiaviLibreria.has(chiaveBrano(b))) continue;
+      if (!soloLatino(`${b.name} ${b.artists[0]?.name ?? ""}`) && soloLatino(nota)) continue;
       prova(b, () => ({ ...convertiSemplice(b, "nuovo", immaginePiccola(b.album?.images), annoDi(b)), motivi: ["nuovo", motivo].filter(Boolean) }), "nuovo");
     }
   }

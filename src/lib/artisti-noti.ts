@@ -118,7 +118,7 @@ Green Day|rock,punk,pop punk,usa
 Blink-182|rock,punk,pop punk,usa
 System Of A Down|metal,rock,nu metal,usa
 Slipknot|metal,nu metal,usa
-Rage Against The Machine|rock,metal,rap rock,usa
+Rage Against The Machine|rock,metal,alternative rock,usa
 Guns N' Roses|rock,hard rock,classic rock,usa
 Bon Jovi|rock,classic rock,usa
 The Beatles|rock,classic rock,uk
@@ -246,4 +246,13 @@ const MAPPA = new Map<string, string[]>(
 
 export function generiNoti(nomeArtista: string): string[] | undefined {
   return MAPPA.get(norm(nomeArtista));
+}
+
+/** Tutti gli artisti dell'elenco, con i loro generi. */
+export function artistiNoti(): { nome: string; generi: string[] }[] {
+  return DATI.trim()
+    .split("\n")
+    .map((r) => r.split("|"))
+    .filter((p) => p.length === 2)
+    .map(([nome, generi]) => ({ nome, generi: generi.split(",").map((g) => g.trim()) }));
 }

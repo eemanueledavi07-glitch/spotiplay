@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { accessToken } from "@/lib/sessione";
-import { ErroreSpotify, entro, inParallelo, spotify, type Brano } from "@/lib/spotify";
+import { ErroreSpotify } from "@/lib/spotify";
 import { ATTIVITA, UMORI, trovaOpzione } from "@/lib/contesto";
 import { interpretaNota } from "@/lib/nota";
-import { analizzaLibreria, annoDi, chiaveBrano, generiBrano, immaginePiccola } from "@/lib/libreria";
+import { analizzaLibreria, generiBrano, immaginePiccola } from "@/lib/libreria";
 import { scegliBrani, type Candidato } from "@/lib/selezione";
-import { generiNoti } from "@/lib/artisti-noti";
 import { sondaGeneri } from "@/lib/sonda";
+import { cercaNuovi } from "@/lib/nuovi";
+import { casualeDa } from "@/lib/casuale";
 import { descriviErroreGemini, geminiAttivo } from "@/lib/gemini";
 import { sceltaConGemini } from "@/lib/scelta-gemini";
 
@@ -45,56 +46,13 @@ export async function POST(req: NextRequest) {
 
     // Brani nuovi: solo se richiesti. Ricerca per genere (dalla nota se c'è, altrimenti dal contesto),
     // poi leggiamo i generi dei loro artisti per scartare quelli fuori tema.
-    let nuovi: Candidato[] = [];
-    if (quota > 0) {
-      const generiRicerca = filtri.ricerche.length
-        ? filtri.ricerche
-        : [...new Set([...attivita.ricerche.slice(0, 2), ...umore.ricerche.slice(0, 2)])];
-      const anni = filtri.anni ? ` year:${filtri.anni[0]}-${filtri.anni[1]}` : "";
-      const query = generiRicerca.slice(0, 6).flatMap((g) => [0, 10 + Math.floor(Math.random() * 30)].map((off) => ({ q: `genre:"${g}"${anni}`, off })));
-      if (filtri.parole.length) query.push({ q: filtri.parole.join(" ") + anni, off: 0 });
-      const risultati = await entro(
-        inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[])),
-        8000,
-        query.map(() => [] as Brano[]),
-      );
+    // Stessa richiesta = stessa playlist (nello stesso giorno); "Rigenera" passa una variante diversa.
+    const variante = Number.isInteger(body.variante) ? body.variante : 0;
+    const rnd = casualeDa([umore.id, attivita.id, nota.trim().toLowerCase(), lunghezza, quota, variante, new Date().toDateString()].join("|"));
+    const nuovi: Candidato[] = await cercaNuovi(t, lib, filtri, umore, attivita, Math.round(lunghezza * quota), rnd);
+    tempo("brani nuovi cercati");
 
-      // Il genere cercato vale come genere del brano trovato (la ricerca lo filtra davvero).
-      const unici = new Map<string, Brano>();
-      const generiDaRicerca = new Map<string, string[]>();
-      risultati.forEach((lista, k) => {
-        const g = query[k].q.match(/genre:"([^"]+)"/)?.[1];
-        for (const b of lista) {
-          if (!b?.id || !b.artists?.length) continue;
-          const chiave = chiaveBrano(b);
-          if (!unici.has(chiave)) unici.set(chiave, b);
-          if (g) generiDaRicerca.set(chiave, [...(generiDaRicerca.get(chiave) ?? []), g]);
-        }
-      });
-      const daConoscere = [...new Set([...unici.values()].map((b) => b.artists[0].id))].filter((id) => !lib.artisti.has(id)).slice(0, 50);
-      await entro(inParallelo(daConoscere, 4, async (id) => {
-        try {
-          const a = await spotify.artista(t, id);
-          const generi = a.genres?.length ? a.genres : (generiNoti(a.name) ?? []);
-          lib.artisti.set(id, { id, nome: a.name, generi, brani: 0, top: false });
-        } catch {
-          /* ignora */
-        }
-      }), 6000, undefined);
-      tempo("brani nuovi cercati");
-      nuovi = [...unici.entries()].map(([chiave, b]) => ({
-        brano: b,
-        chiave,
-        // Se conosciamo già i generi dell'artista valgono quelli; altrimenti quello della ricerca che l'ha trovato.
-        generi: generiBrano(lib, b).length ? generiBrano(lib, b) : [...new Set(generiDaRicerca.get(chiave) ?? [])],
-        anno: annoDi(b),
-        playlist: [],
-        affinita: 0,
-        copertina: immaginePiccola(b.album?.images),
-      }));
-    }
-
-    const ingresso = { umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota };
+    const ingresso = { umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota, casuale: rnd };
     const r = scegliBrani(ingresso);
     tempo("scelta automatica pronta");
 
