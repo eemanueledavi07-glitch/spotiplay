@@ -6,7 +6,11 @@ import type { Candidato } from "./selezione";
 
 export const geminiAttivo = () => !!process.env.GEMINI_API_KEY;
 
-const MODELLI = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest"].filter(Boolean) as string[];
+// In ordine: il modello scelto (se c'è), poi Flash, poi le versioni più leggere se le altre sono sovraccariche.
+const MODELLI = [...new Set([process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-flash-lite-latest"].filter(Boolean))] as string[];
+const ATTESE_MS = [1500, 4000]; // nuovi tentativi sullo stesso modello per errori temporanei
+const attendi = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const temporaneo = (e: unknown) => e instanceof ApiError && [429, 500, 502, 503, 504].includes(e.status);
 
 export type PropostaGemini = {
   spiegazione: string;
@@ -77,21 +81,30 @@ ${righe.join("\n")}`;
 
   let ultimoErrore: unknown;
   for (const model of MODELLI) {
-    try {
-      const r = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: { responseMimeType: "application/json", responseJsonSchema: SCHEMA, temperature: 0.8 },
-      });
-      const testo = r.text;
-      if (!testo) throw new Error("Risposta vuota da Gemini");
-      const j = JSON.parse(testo) as PropostaGemini;
-      if (!Array.isArray(j.lista)) throw new Error("Risposta di Gemini non valida");
-      return j;
-    } catch (e) {
-      ultimoErrore = e;
-      // Modello non disponibile per questa chiave: prova il successivo. Altri errori: inutile insistere.
-      if (!(e instanceof ApiError && (e.status === 404 || e.status === 400))) break;
+    for (let tentativo = 0; tentativo <= ATTESE_MS.length; tentativo++) {
+      try {
+        const r = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { responseMimeType: "application/json", responseJsonSchema: SCHEMA, temperature: 0.8 },
+        });
+        const testo = r.text;
+        if (!testo) throw new Error("Risposta vuota da Gemini");
+        const j = JSON.parse(testo) as PropostaGemini;
+        if (!Array.isArray(j.lista)) throw new Error("Risposta di Gemini non valida");
+        return j;
+      } catch (e) {
+        ultimoErrore = e;
+        console.warn(`[gemini] ${model}, tentativo ${tentativo + 1}:`, e instanceof ApiError ? e.status : e);
+        // Chiave non valida o senza permessi: inutile insistere.
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw e;
+        // Sovraccarico o limite: si riprova dopo un'attesa crescente (sul limite 429 conviene passare subito al modello dopo).
+        if (temporaneo(e) && (e as ApiError).status !== 429 && tentativo < ATTESE_MS.length) {
+          await attendi(ATTESE_MS[tentativo]);
+          continue;
+        }
+        break; // modello non disponibile, limite raggiunto o risposta non valida: prova il modello successivo
+      }
     }
   }
   throw ultimoErrore;
@@ -100,6 +113,7 @@ ${righe.join("\n")}`;
 export function descriviErroreGemini(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 429) return "Gemini ha raggiunto il limite gratuito per ora";
+    if (e.status === 503 || e.status === 500 || e.status === 502 || e.status === 504) return "Gemini è sovraccarico in questo momento (riprovato più volte, anche con un modello più leggero)";
     if (e.status === 400 || e.status === 403) return "Gemini ha rifiutato la chiave API";
     return `Gemini ha risposto con un errore ${e.status}`;
   }
