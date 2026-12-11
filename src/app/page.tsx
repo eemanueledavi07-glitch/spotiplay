@@ -1,16 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ATTIVITA, UMORI, trovaOpzione, type Opzione } from "@/lib/contesto";
-import type { BranoScelto } from "@/lib/selezione";
+import type { Riassunto } from "@/lib/libreria";
+import { Profilo, ProfiloSkeleton } from "@/components/Profilo";
+import { Risultati, type DatiRisultato } from "@/components/Risultati";
 
-type Utente = { collegato: boolean; nome?: string; immagine?: string };
+type Utente = { collegato: boolean; nome?: string; immagine?: string; errore?: string };
+
+const SUGGERIMENTI = ["hip hop americano", "rap italiano", "anni 90", "anni 2000", "old school", "uscite recenti", "rock", "elettronica"];
 
 function messaggioErrore(codice: string): string {
   const testi: Record<string, string> = {
     "spotify-403":
-      "Spotify ha rifiutato l'accesso. Controlla nella dashboard Spotify (User Management) che il tuo account sia tra gli utenti dell'app, e che l'account del proprietario dell'app abbia Premium.",
+      "Spotify ha rifiutato l'accesso. Controlla nella dashboard Spotify (User Management) che il tuo account sia tra gli utenti dell'app, e che il proprietario dell'app abbia Premium.",
     "spotify-access_denied": "Hai annullato l'accesso su Spotify.",
+    "nuovi-permessi": "Spotiplay ora legge anche le tue playlist: accedi di nuovo per dare il permesso.",
     "stato-mancante": "Il login è partito da un indirizzo diverso. Apri l'app da http://127.0.0.1:3000 e riprova.",
     "stato-diverso": "Il login è scaduto o è stato aperto due volte. Riprova.",
     token: "Spotify non ha accettato le credenziali. Controlla Client ID, Client Secret e redirect URI in .env.local.",
@@ -18,25 +23,32 @@ function messaggioErrore(codice: string): string {
   return testi[codice] ?? `Accesso a Spotify non riuscito (${codice}).`;
 }
 
-function Scelte({ titolo, opzioni, valore, onChange }: { titolo: string; opzioni: Opzione[]; valore: string; onChange: (id: string) => void }) {
+function Griglia({ titolo, numero, opzioni, valore, onChange }: { titolo: string; numero: number; opzioni: Opzione[]; valore: string; onChange: (id: string) => void }) {
   return (
-    <fieldset className="space-y-3">
-      <legend className="text-sm font-semibold uppercase tracking-wide text-neutral-400">{titolo}</legend>
+    <fieldset>
+      <legend className="mb-3 flex items-center gap-2 text-sm font-semibold text-neutral-300">
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-xs">{numero}</span>
+        {titolo}
+      </legend>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {opzioni.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            aria-pressed={valore === o.id}
-            className={`rounded-xl border px-4 py-3 text-left transition ${
-              valore === o.id ? "border-green-500 bg-green-500/15" : "border-neutral-700 hover:border-neutral-500"
-            }`}
-          >
-            <span className="mr-2">{o.emoji}</span>
-            {o.etichetta}
-          </button>
-        ))}
+        {opzioni.map((o) => {
+          const attivo = valore === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => onChange(o.id)}
+              aria-pressed={attivo}
+              className={`group relative overflow-hidden rounded-2xl border p-4 text-left transition ${
+                attivo ? "border-transparent text-white shadow-lg" : "border-white/10 bg-white/[0.03] hover:border-white/25"
+              }`}
+            >
+              {attivo && <span className={`absolute inset-0 bg-gradient-to-br ${o.colore}`} />}
+              <span className="relative block text-2xl">{o.emoji}</span>
+              <span className="relative mt-1 block font-semibold">{o.etichetta}</span>
+            </button>
+          );
+        })}
       </div>
     </fieldset>
   );
@@ -44,162 +56,242 @@ function Scelte({ titolo, opzioni, valore, onChange }: { titolo: string; opzioni
 
 export default function Home() {
   const [utente, setUtente] = useState<Utente | null>(null);
+  const [errore, setErrore] = useState<string | null>(null);
+  const [profilo, setProfilo] = useState<Riassunto | null>(null);
+  const [caricoProfilo, setCaricoProfilo] = useState(false);
+
   const [umore, setUmore] = useState("");
   const [attivita, setAttivita] = useState("");
   const [nota, setNota] = useState("");
-  const [quota, setQuota] = useState(30);
-  const [brani, setBrani] = useState<BranoScelto[] | null>(null);
-  const [caricamento, setCaricamento] = useState(false);
-  const [errore, setErrore] = useState<string | null>(null);
-  const [playlist, setPlaylist] = useState<string | null>(null);
+  const [quota, setQuota] = useState(20);
+  const [lunghezza, setLunghezza] = useState(30);
+
+  const [risultato, setRisultato] = useState<DatiRisultato | null>(null);
+  const [generando, setGenerando] = useState(false);
+  const [nomePlaylist, setNomePlaylist] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [urlPlaylist, setUrlPlaylist] = useState<string | null>(null);
+  const [inAscolto, setInAscolto] = useState<string | null>(null);
+
+  const caricaProfilo = useCallback(async (aggiorna = false) => {
+    setCaricoProfilo(true);
+    try {
+      const r = await fetch(`/api/profilo${aggiorna ? "?aggiorna" : ""}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.errore);
+      setProfilo(j);
+    } catch (e) {
+      setErrore(e instanceof Error ? e.message : "Errore");
+    } finally {
+      setCaricoProfilo(false);
+    }
+  }, []);
 
   useEffect(() => {
     const e = new URLSearchParams(window.location.search).get("errore");
     fetch("/api/me")
       .then((r) => r.json())
       .catch(() => ({ collegato: false }))
-      .then((u: Utente & { errore?: string }) => {
+      .then((u: Utente) => {
         setUtente(u);
         const motivo = u.errore ?? e;
         if (motivo) setErrore(messaggioErrore(motivo));
+        if (u.collegato) caricaProfilo();
       });
-  }, []);
+  }, [caricaProfilo]);
+
+  const u = trovaOpzione(UMORI, umore);
+  const a = trovaOpzione(ATTIVITA, attivita);
 
   async function genera() {
-    setCaricamento(true);
+    setGenerando(true);
     setErrore(null);
-    setPlaylist(null);
+    setUrlPlaylist(null);
+    setInAscolto(null);
     try {
       const r = await fetch("/api/genera", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ umore, attivita, nota, quotaAggiunte: quota / 100 }),
+        body: JSON.stringify({ umore, attivita, nota, quotaNuovi: quota / 100, lunghezza }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.errore);
-      setBrani(j.brani);
-      if (!j.brani.length) setErrore("Non ho trovato brani adatti. Prova un altro contesto o aumenta le aggiunte.");
+      setRisultato(j);
+      setNomePlaylist(`${u?.etichetta} · ${a?.etichetta}${nota.trim() ? ` · ${nota.trim()}` : ""}`);
+      setTimeout(() => document.getElementById("risultati")?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (e) {
       setErrore(e instanceof Error ? e.message : "Errore");
     } finally {
-      setCaricamento(false);
+      setGenerando(false);
     }
   }
 
   async function salva() {
-    if (!brani?.length) return;
-    const u = trovaOpzione(UMORI, umore);
-    const a = trovaOpzione(ATTIVITA, attivita);
-    setCaricamento(true);
+    if (!risultato?.brani.length) return;
+    setSalvando(true);
     try {
       const r = await fetch("/api/playlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome: `Spotiplay · ${u?.etichetta} · ${a?.etichetta}`, uris: brani.map((b) => b.uri) }),
+        body: JSON.stringify({ nome: nomePlaylist, uris: risultato.brani.map((b) => b.uri) }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.errore);
-      setPlaylist(j.url);
+      setUrlPlaylist(j.url);
     } catch (e) {
       setErrore(e instanceof Error ? e.message : "Errore");
     } finally {
-      setCaricamento(false);
+      setSalvando(false);
     }
   }
 
+  const sfondo = u?.colore ?? a?.colore ?? "from-green-500 to-emerald-700";
+
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-8 px-5 py-10 text-neutral-100">
-      <header className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold">
-          Spoti<span className="text-green-500">play</span>
-        </h1>
-        {utente?.collegato && (
-          <form action="/api/auth/logout" method="post" className="flex items-center gap-3 text-sm text-neutral-400">
-            <span>Ciao, {utente.nome}</span>
-            <button className="underline hover:text-neutral-200">Esci</button>
-          </form>
-        )}
-      </header>
+    <div className="relative min-h-screen overflow-x-hidden text-neutral-100">
+      <div className={`pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-to-br ${sfondo} opacity-25 blur-3xl transition-all duration-700`} />
 
-      {errore && <p className="rounded-lg bg-red-500/15 px-4 py-3 text-red-300">{errore}</p>}
+      <main className={`relative mx-auto w-full max-w-6xl px-5 py-8 ${inAscolto ? "pb-32" : ""}`}>
+        <header className="mb-10 flex items-center justify-between">
+          <h1 className="text-2xl font-black tracking-tight">
+            Spoti<span className="text-green-400">play</span>
+          </h1>
+          {utente?.collegato && (
+            <form action="/api/auth/logout" method="post" className="flex items-center gap-3 text-sm text-neutral-400">
+              {utente.immagine && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={utente.immagine} alt="" className="h-8 w-8 rounded-full object-cover" />
+              )}
+              <span className="hidden sm:inline">{utente.nome}</span>
+              <button className="rounded-full border border-white/15 px-3 py-1 hover:bg-white/10">Esci</button>
+            </form>
+          )}
+        </header>
 
-      {utente === null ? (
-        <p className="text-neutral-400">Caricamento…</p>
-      ) : !utente.collegato ? (
-        <section className="space-y-4">
-          <p className="text-lg text-neutral-300">La musica giusta per come ti senti e per cosa stai facendo, partendo dai tuoi ascolti.</p>
-          <a href="/api/auth/login" className="inline-block rounded-full bg-green-500 px-6 py-3 font-semibold text-black hover:bg-green-400">
-            Accedi con Spotify
-          </a>
-        </section>
-      ) : (
-        <>
-          <Scelte titolo="Come ti senti?" opzioni={UMORI} valore={umore} onChange={setUmore} />
-          <Scelte titolo="Cosa stai facendo?" opzioni={ATTIVITA} valore={attivita} onChange={setAttivita} />
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1 text-sm">
-              <span className="text-neutral-400">Qualcosa in più (facoltativo)</span>
-              <input
-                value={nota}
-                onChange={(e) => setNota(e.target.value)}
-                placeholder="es. anni 90, italiano, piano…"
-                className="w-full rounded-lg border border-neutral-700 bg-transparent px-3 py-2"
-              />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span className="text-neutral-400">Brani nuovi da scoprire: {quota}%</span>
-              <input type="range" min={0} max={100} step={10} value={quota} onChange={(e) => setQuota(+e.target.value)} className="w-full accent-green-500" />
-            </label>
+        {errore && (
+          <div className="mb-6 flex items-start justify-between gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            <span>{errore}</span>
+            <button onClick={() => setErrore(null)} aria-label="Chiudi">
+              ✕
+            </button>
           </div>
+        )}
 
-          <button
-            onClick={genera}
-            disabled={!umore || !attivita || caricamento}
-            className="rounded-full bg-green-500 px-6 py-3 font-semibold text-black enabled:hover:bg-green-400 disabled:opacity-40"
-          >
-            {caricamento ? "Un attimo…" : brani ? "Rigenera" : "Crea la mia musica"}
-          </button>
+        {utente === null ? (
+          <p className="text-neutral-400">Caricamento…</p>
+        ) : !utente.collegato ? (
+          <section className="mx-auto max-w-2xl py-16 text-center">
+            <h2 className="text-4xl font-black leading-tight sm:text-6xl">
+              La musica giusta
+              <br />
+              <span className="bg-gradient-to-r from-green-300 to-emerald-500 bg-clip-text text-transparent">per questo momento.</span>
+            </h2>
+            <p className="mx-auto mt-5 max-w-lg text-lg text-neutral-400">
+              Dimmi come ti senti e cosa stai facendo. Spotiplay legge i tuoi ascolti e le tue playlist e prepara la lista giusta, con qualche scoperta se vuoi.
+            </p>
+            <a href="/api/auth/login" className="mt-8 inline-block rounded-full bg-green-500 px-8 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 hover:bg-green-400">
+              Accedi con Spotify
+            </a>
+          </section>
+        ) : (
+          <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
+            <div className="space-y-8">
+              <section className="space-y-8 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-7">
+                <Griglia numero={1} titolo="Come ti senti?" opzioni={UMORI} valore={umore} onChange={setUmore} />
+                <Griglia numero={2} titolo="Cosa stai facendo?" opzioni={ATTIVITA} valore={attivita} onChange={setAttivita} />
 
-          {brani && brani.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-semibold">{brani.length} brani</h2>
-                {playlist ? (
-                  <a href={playlist} target="_blank" rel="noreferrer" className="text-green-400 underline">
-                    Apri la playlist su Spotify
-                  </a>
-                ) : (
-                  <button onClick={salva} disabled={caricamento} className="rounded-full border border-green-500 px-4 py-2 text-sm text-green-400 hover:bg-green-500/10">
-                    Salva come playlist
-                  </button>
+                <div>
+                  <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-neutral-300">
+                    <span className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-xs">3</span>
+                    Rifinisci <span className="font-normal text-neutral-500">(facoltativo)</span>
+                  </p>
+                  <input
+                    value={nota}
+                    onChange={(e) => setNota(e.target.value)}
+                    placeholder="Genere, provenienza, epoca, artista… es. hip hop americano anni 90"
+                    className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3 outline-none placeholder:text-neutral-600 focus:border-green-500/60"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {SUGGERIMENTI.map((s) => (
+                      <button key={s} onClick={() => setNota(s)} className="rounded-full border border-white/10 px-3 py-1 text-xs text-neutral-400 hover:border-white/30 hover:text-neutral-200">
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="mt-6 grid gap-6 sm:grid-cols-2">
+                    <label className="block text-sm">
+                      <span className="flex justify-between text-neutral-400">
+                        <span>Brani nuovi da scoprire</span>
+                        <span className="font-semibold tabular-nums text-neutral-200">{quota}%</span>
+                      </span>
+                      <input type="range" min={0} max={100} step={10} value={quota} onChange={(e) => setQuota(+e.target.value)} className="mt-2 w-full accent-green-500" />
+                      <span className="text-xs text-neutral-500">{quota === 0 ? "Solo brani della tua libreria" : quota === 100 ? "Solo brani che non hai mai salvato" : "Il resto arriva dai tuoi ascolti"}</span>
+                    </label>
+                    <div className="text-sm">
+                      <span className="text-neutral-400">Lunghezza</span>
+                      <div className="mt-2 inline-flex rounded-full bg-black/30 p-1">
+                        {[15, 30, 50].map((n) => (
+                          <button key={n} onClick={() => setLunghezza(n)} className={`rounded-full px-4 py-1.5 ${lunghezza === n ? "bg-white text-black" : "text-neutral-400 hover:text-white"}`}>
+                            {n} brani
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  onClick={genera}
+                  disabled={!umore || !attivita || generando}
+                  className="w-full rounded-full bg-green-500 py-4 text-lg font-bold text-black shadow-lg shadow-green-500/20 transition enabled:hover:bg-green-400 disabled:opacity-40"
+                >
+                  {generando ? "Scelgo i brani…" : !umore || !attivita ? "Scegli umore e attività" : risultato ? "Rigenera" : "Crea la mia playlist"}
+                </button>
+              </section>
+
+              <div id="risultati">
+                {risultato && (
+                  <Risultati
+                    r={risultato}
+                    colore={sfondo}
+                    nome={nomePlaylist}
+                    setNome={setNomePlaylist}
+                    onRimuovi={(id) => setRisultato({ ...risultato, brani: risultato.brani.filter((b) => b.id !== id) })}
+                    onAscolta={setInAscolto}
+                    inAscolto={inAscolto}
+                    onSalva={salva}
+                    salvando={salvando}
+                    urlPlaylist={urlPlaylist}
+                  />
                 )}
               </div>
-              <ol className="divide-y divide-neutral-800">
-                {brani.map((b) => (
-                  <li key={b.id} className="flex items-center gap-3 py-2">
-                    {b.copertina ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={b.copertina} alt="" className="h-10 w-10 rounded" />
-                    ) : (
-                      <div className="h-10 w-10 rounded bg-neutral-800" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <a href={b.link} target="_blank" rel="noreferrer" className="block truncate hover:underline">
-                        {b.titolo}
-                      </a>
-                      <p className="truncate text-sm text-neutral-400">{b.artisti}</p>
-                    </div>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${b.fonte === "aggiunta" ? "bg-sky-500/15 text-sky-300" : "bg-neutral-800 text-neutral-400"}`}>
-                      {b.fonte === "aggiunta" ? "nuovo" : b.motivo ?? "tuo"}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          )}
-        </>
+            </div>
+
+            <div className="lg:sticky lg:top-6 lg:self-start">
+              {profilo ? <Profilo p={profilo} onAggiorna={() => caricaProfilo(true)} aggiornando={caricoProfilo} /> : <ProfiloSkeleton />}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {inAscolto && (
+        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-white/10 bg-neutral-950/95 p-2 backdrop-blur">
+          <div className="mx-auto flex max-w-3xl items-center gap-2">
+            <iframe
+              key={inAscolto}
+              src={`https://open.spotify.com/embed/track/${inAscolto}?utm_source=generator&theme=0`}
+              className="h-20 flex-1 rounded-xl"
+              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+              loading="lazy"
+              title="Anteprima"
+            />
+            <button onClick={() => setInAscolto(null)} className="rounded-full p-2 text-neutral-400 hover:bg-white/10" aria-label="Chiudi lettore">
+              ✕
+            </button>
+          </div>
+        </div>
       )}
-    </main>
+    </div>
   );
 }

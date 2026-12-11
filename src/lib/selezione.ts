@@ -1,7 +1,8 @@
-// Sceglie i brani per un contesto (umore + attività) a partire dalla libreria dell'utente,
-// più alcune "aggiunte" trovate con la ricerca Spotify. Funzione pura: nessuna chiamata di rete.
-import type { Artista, Brano } from "./spotify";
+// Sceglie i brani per un contesto (umore + attività + nota) partendo dalla libreria dell'utente,
+// più una quota esatta di brani nuovi trovati con la ricerca Spotify. Funzione pura.
+import type { Brano } from "./spotify";
 import type { Opzione } from "./contesto";
+import { valutaNota, normalizza, type Filtri } from "./nota";
 
 export type BranoScelto = {
   id: string;
@@ -10,123 +11,186 @@ export type BranoScelto = {
   artisti: string;
   copertina?: string;
   link?: string;
-  fonte: "libreria" | "aggiunta";
-  motivo?: string;
+  anno?: number;
+  fonte: "libreria" | "nuovo";
+  motivi: string[];
+};
+
+export type Candidato = {
+  brano: Brano;
+  chiave: string;
+  generi: string[];
+  anno?: number;
+  playlist: string[];
+  affinita: number; // 0..1, 0 per i brani nuovi
+  copertina?: string;
 };
 
 export type Ingresso = {
   umore: Opzione;
   attivita: Opzione;
-  topArtisti: Artista[];
-  braniLibreria: Brano[]; // top + salvati, anche con duplicati
-  candidatiAggiunte: Brano[]; // risultati di ricerca
-  lunghezza?: number;
-  quotaAggiunte?: number; // 0..1
+  filtri: Filtri;
+  libreria: Candidato[];
+  nuovi: Candidato[];
+  lunghezza: number;
+  quotaNuovi: number; // 0..1, rispettata esattamente quando possibile
   casuale?: () => number;
 };
 
-const MAX_PER_ARTISTA = 2;
+export type Risultato = {
+  brani: BranoScelto[];
+  statistiche: { libreria: number; nuovi: number; richiesti: number; candidatiLibreria: number };
+  avvisi: string[];
+};
 
-/** Punteggio di un artista: quanti dei suoi generi corrispondono al contesto. */
-export function punteggioArtista(generi: string[], umore: Opzione, attivita: Opzione): { punti: number; motivo?: string } {
-  let punti = 0;
-  let motivo: string | undefined;
-  for (const g of generi.map((x) => x.toLowerCase())) {
-    for (const [lista, peso] of [
-      [umore.generi, 1],
-      [attivita.generi, 1.2],
-    ] as const) {
-      for (const k of lista) {
-        if (g.includes(k)) {
-          punti += peso;
-          motivo ??= g;
-        }
-      }
-    }
+const contiene = (testo: string, parole: string[]) => parole.find((p) => testo.includes(p));
+
+type Valutato = Candidato & { punti: number; livello: number; motivi: string[] };
+
+/** Punteggio di contesto e rispetto della nota. livello: 0 = ottimo ... 3 = scartato. */
+export function valuta(c: Candidato, i: Pick<Ingresso, "umore" | "attivita" | "filtri">): Valutato {
+  const motivi: string[] = [];
+  let ctx = 0;
+
+  // 1. Le tue playlist: il segnale più forte (es. un brano nella tua playlist "Gym" per Palestra).
+  const nomiPlaylist = c.playlist.map((n) => ({ n, t: ` ${normalizza(n)} ` }));
+  const plAtt = nomiPlaylist.find((p) => contiene(p.t, i.attivita.parole));
+  const plUmo = nomiPlaylist.find((p) => contiene(p.t, i.umore.parole));
+  if (plAtt) {
+    ctx += 3;
+    motivi.push(`playlist "${plAtt.n}"`);
   }
-  return { punti, motivo };
+  if (plUmo) {
+    ctx += 2;
+    if (plUmo !== plAtt) motivi.push(`playlist "${plUmo.n}"`);
+  }
+
+  // 2. Generi degli artisti.
+  const generi = c.generi.map((g) => g.toLowerCase());
+  const gAtt = generi.find((g) => contiene(g, i.attivita.generi));
+  const gUmo = generi.find((g) => contiene(g, i.umore.generi));
+  if (gAtt) ctx += 1.5;
+  if (gUmo) ctx += 1;
+  if (gAtt || gUmo) motivi.push((gAtt ?? gUmo)!);
+
+  // 3. La nota.
+  const f = i.filtri;
+  const conNota = f.generi.length > 0 || !!f.anni || f.parole.length > 0;
+  const testo = normalizza([c.brano.name, c.brano.album?.name ?? "", ...c.brano.artists.map((a) => a.name), ...c.playlist].join(" "));
+  const n = conNota ? valutaNota(f, { generi: c.generi, anno: c.anno, testo }) : { ok: true, punti: 0, sconosciuto: false };
+  if (!n.ok) return { ...c, punti: -1, livello: 3, motivi };
+  if (conNota && n.punti > 0) motivi.unshift("come hai chiesto");
+
+  const punti = ctx + n.punti * 1.5 + c.affinita * 1.5;
+  if (c.affinita >= 0.45 && motivi.length === 0) motivi.push("lo ascolti spesso");
+
+  let livello: number;
+  const notaForte = f.generi.length > 0 || !!f.anni;
+  if (conNota) {
+    const notaOk = n.punti > 0 && !n.sconosciuto;
+    if (notaOk && ctx > 0) livello = 0;
+    else if (notaOk) livello = 1; // rispetta la nota ma non il contesto
+    else if (n.sconosciuto && ctx > 0) livello = 2; // non sappiamo se rispetta la nota
+    else livello = notaForte ? 3 : ctx > 0 ? 1 : 3;
+  } else {
+    livello = ctx > 0 ? 0 : 3;
+  }
+  return { ...c, punti, livello, motivi };
 }
 
-function converti(b: Brano, fonte: BranoScelto["fonte"], motivo?: string): BranoScelto {
-  const imgs = b.album?.images ?? [];
-  return {
-    id: b.id,
-    uri: b.uri,
-    titolo: b.name,
-    artisti: b.artists.map((a) => a.name).join(", "),
-    copertina: imgs[imgs.length - 1]?.url ?? imgs[0]?.url,
-    link: b.external_urls?.spotify,
-    fonte,
-    motivo,
-  };
-}
-
-function prendiVari<T extends { b: Brano }>(lista: T[], n: number, contatori: Map<string, number>, visti: Set<string>): T[] {
-  const out: T[] = [];
+function scegliDa(lista: Valutato[], quanti: number, visti: Set<string>, perArtista: Map<string, number>, maxPerArtista: number): Valutato[] {
+  const out: Valutato[] = [];
   for (const x of lista) {
-    if (out.length >= n) break;
-    if (visti.has(x.b.id)) continue;
-    const a = x.b.artists[0]?.id ?? "?";
-    if ((contatori.get(a) ?? 0) >= MAX_PER_ARTISTA) continue;
-    contatori.set(a, (contatori.get(a) ?? 0) + 1);
-    visti.add(x.b.id);
+    if (out.length >= quanti) break;
+    if (visti.has(x.chiave) || visti.has(x.brano.id)) continue;
+    const a = x.brano.artists[0]?.id ?? "?";
+    if ((perArtista.get(a) ?? 0) >= maxPerArtista) continue;
+    perArtista.set(a, (perArtista.get(a) ?? 0) + 1);
+    visti.add(x.chiave);
+    visti.add(x.brano.id);
     out.push(x);
   }
   return out;
 }
 
-export function scegliBrani(i: Ingresso): BranoScelto[] {
-  const n = i.lunghezza ?? 30;
-  const quota = Math.min(1, Math.max(0, i.quotaAggiunte ?? 0.3));
+function ordina(lista: Valutato[], rnd: () => number, livelloMax: number) {
+  return lista
+    .filter((x) => x.livello <= livelloMax)
+    .map((x) => ({ x, ord: x.livello * -100 + x.punti + rnd() * 1.2 }))
+    .sort((a, b) => b.ord - a.ord)
+    .map((y) => y.x);
+}
+
+function converti(x: Valutato, fonte: BranoScelto["fonte"]): BranoScelto {
+  const motivi = fonte === "nuovo" ? ["nuovo", ...x.motivi.filter((m) => !m.startsWith("playlist"))] : x.motivi;
+  return {
+    id: x.brano.id,
+    uri: x.brano.uri,
+    titolo: x.brano.name,
+    artisti: x.brano.artists.map((a) => a.name).join(", "),
+    copertina: x.copertina,
+    link: x.brano.external_urls?.spotify,
+    anno: x.anno,
+    fonte,
+    motivi: [...new Set(motivi)].slice(0, 3),
+  };
+}
+
+export function scegliBrani(i: Ingresso): Risultato {
   const rnd = i.casuale ?? Math.random;
+  const n = Math.max(1, Math.min(100, i.lunghezza));
+  const quota = Math.min(1, Math.max(0, i.quotaNuovi));
+  const avvisi: string[] = [];
 
-  const perArtista = new Map<string, { punti: number; motivo?: string }>();
-  for (const a of i.topArtisti) perArtista.set(a.id, punteggioArtista(a.genres ?? [], i.umore, i.attivita));
+  const lib = i.libreria.map((c) => valuta(c, i));
+  const chiaviLibreria = new Set(i.libreria.flatMap((c) => [c.chiave, c.brano.id]));
+  const nuovi = i.nuovi.filter((c) => !chiaviLibreria.has(c.chiave) && !chiaviLibreria.has(c.brano.id)).map((c) => valuta(c, i));
 
-  // Brani della libreria con almeno un artista in tema; un po' di casualità per variare ogni volta.
-  const libreria = new Map<string, { b: Brano; punti: number; motivo?: string }>();
-  for (const b of i.braniLibreria) {
-    if (!b?.id || libreria.has(b.id)) continue;
-    let best = { punti: 0, motivo: undefined as string | undefined };
-    for (const a of b.artists) {
-      const s = perArtista.get(a.id);
-      if (s && s.punti > best.punti) best = { punti: s.punti, motivo: s.motivo };
-    }
-    if (best.punti > 0) libreria.set(b.id, { b, ...best });
-  }
-  const ordinati = [...libreria.values()]
-    .map((x) => ({ ...x, ord: x.punti + rnd() * 1.5 }))
-    .sort((a, b) => b.ord - a.ord);
+  const quantiNuovi = Math.round(n * quota);
+  const quantiLibreria = n - quantiNuovi;
 
-  const contatori = new Map<string, number>();
   const visti = new Set<string>();
-  const quantiLibreria = Math.round(n * (1 - quota));
-  const daLibreria = prendiVari(ordinati, quantiLibreria, contatori, visti);
+  const perArtista = new Map<string, number>();
 
-  // Le aggiunte escludono brani già presenti in libreria e riempiono i posti rimasti.
-  const idLibreria = new Set(i.braniLibreria.map((b) => b?.id));
-  const aggiunte = i.candidatiAggiunte
-    .filter((b) => b?.id && !idLibreria.has(b.id))
-    .map((b) => ({ b, ord: rnd() }))
-    .sort((a, b) => a.ord - b.ord);
-  const daAggiunte = prendiVari(aggiunte, n - daLibreria.length, contatori, visti);
+  // Libreria: prima i brani migliori (livelli 0-2), con max 2 brani per artista, poi si allenta a 3.
+  const libOrdinata = ordina(lib, rnd, 2);
+  let daLibreria = scegliDa(libOrdinata, quantiLibreria, visti, perArtista, 2);
+  if (daLibreria.length < quantiLibreria) daLibreria = daLibreria.concat(scegliDa(libOrdinata, quantiLibreria - daLibreria.length, visti, perArtista, 3));
 
-  // Distribuisce le aggiunte lungo la lista invece di metterle tutte in fondo.
+  // Nuovi: solo brani che rispettano la nota e hanno un legame col contesto (livelli 0-1).
+  const nuoviOrdinati = ordina(nuovi, rnd, 1);
+  let daNuovi = scegliDa(nuoviOrdinati, quantiNuovi, visti, perArtista, 2);
+
+  // Se la libreria non basta, completiamo con brani nuovi solo se l'utente ne ha chiesti.
+  const mancanti = n - daLibreria.length - daNuovi.length;
+  if (mancanti > 0 && quota > 0) daNuovi = daNuovi.concat(scegliDa(nuoviOrdinati, mancanti, visti, perArtista, 2));
+  // Se i nuovi non bastano, completiamo con la libreria.
+  const ancora = n - daLibreria.length - daNuovi.length;
+  if (ancora > 0) daLibreria = daLibreria.concat(scegliDa(libOrdinata, ancora, visti, perArtista, 3));
+
+  const candidatiLibreria = libOrdinata.length;
+  if (daLibreria.length + daNuovi.length < n) {
+    avvisi.push(
+      quota === 0
+        ? `Nella tua libreria ho trovato solo ${daLibreria.length} brani adatti. Aumenta i brani nuovi per arrivare a ${n}.`
+        : `Ho trovato solo ${daLibreria.length + daNuovi.length} brani adatti su ${n}.`,
+    );
+  }
+  if (i.filtri.testo && i.filtri.capito.length === 0) avvisi.push(`Non ho capito la nota "${i.filtri.testo}".`);
+
+  // Distribuisce i nuovi lungo la lista.
+  const a = daLibreria.map((x) => converti(x, "libreria"));
+  const b = daNuovi.map((x) => converti(x, "nuovo"));
+  const totale = a.length + b.length;
   const out: BranoScelto[] = [];
-  const lib = daLibreria.map((x) => converti(x.b, "libreria", x.motivo));
-  const agg = daAggiunte.map((x) => converti(x.b, "aggiunta"));
-  const totale = lib.length + agg.length;
-  const passo = agg.length ? totale / agg.length : Infinity;
+  const passo = b.length ? totale / b.length : Infinity;
   let prossima = passo / 2;
   for (let k = 0; k < totale; k++) {
-    if (agg.length && (k >= prossima || !lib.length)) {
-      out.push(agg.shift()!);
+    if (b.length && (k >= prossima || !a.length)) {
+      out.push(b.shift()!);
       prossima += passo;
-    } else if (lib.length) {
-      out.push(lib.shift()!);
-    } else {
-      out.push(agg.shift()!);
-    }
+    } else out.push((a.shift() ?? b.shift())!);
   }
-  return out;
+
+  return { brani: out, statistiche: { libreria: daLibreria.length, nuovi: daNuovi.length, richiesti: n, candidatiLibreria }, avvisi };
 }

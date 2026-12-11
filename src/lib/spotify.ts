@@ -1,12 +1,16 @@
-// Client minimale per la Spotify Web API (regole della modalità sviluppo da febbraio 2026:
-// POST /me/playlists, /playlists/{id}/items, ricerca con limit massimo 10, niente popularity).
+// Client minimale per la Spotify Web API, con le regole della modalità sviluppo da febbraio 2026:
+// niente chiamate batch, POST /me/playlists, /playlists/{id}/items, ricerca con limit massimo 10,
+// niente popularity. I generi degli artisti sono "deprecati": li usiamo quando ci sono.
 
 const ACCOUNTS = "https://accounts.spotify.com";
-const API = "https://api.spotify.com/v1";
+// SPOTIFY_API_URL serve solo per i test con un finto server Spotify.
+const API = process.env.SPOTIFY_API_URL ?? "https://api.spotify.com/v1";
 
 export const SCOPES = [
   "user-top-read",
   "user-library-read",
+  "playlist-read-private",
+  "playlist-read-collaborative",
   "playlist-modify-private",
   "playlist-modify-public",
 ].join(" ");
@@ -15,16 +19,32 @@ export type Token = {
   access_token: string;
   refresh_token: string;
   expires_at: number; // ms epoch
+  scope?: string;
 };
 
-export type Artista = { id: string; name: string; genres?: string[] };
+export type Immagine = { url: string; width?: number | null; height?: number | null };
+export type Artista = { id: string; name: string; genres?: string[]; images?: Immagine[] };
 export type Brano = {
   id: string;
   name: string;
   uri: string;
+  type?: string;
+  is_local?: boolean;
+  duration_ms?: number;
+  explicit?: boolean;
   artists: { id: string; name: string }[];
-  album?: { name: string; images?: { url: string; width?: number }[] };
+  album?: { name: string; release_date?: string; images?: Immagine[] };
   external_urls?: { spotify?: string };
+};
+export type PlaylistBreve = {
+  id: string;
+  name: string;
+  description?: string | null;
+  collaborative?: boolean;
+  owner?: { id: string; display_name?: string | null };
+  images?: Immagine[] | null;
+  items?: { total: number };
+  tracks?: { total: number };
 };
 
 function env(nome: string): string {
@@ -71,6 +91,7 @@ export async function scambiaCodice(code: string): Promise<Token> {
     access_token: j.access_token as string,
     refresh_token: j.refresh_token as string,
     expires_at: Date.now() + (j.expires_in as number) * 1000,
+    scope: j.scope as string | undefined,
   };
 }
 
@@ -81,39 +102,86 @@ export async function rinnovaToken(t: Token): Promise<Token> {
     // Spotify può restituire un nuovo refresh token oppure no.
     refresh_token: (j.refresh_token as string | undefined) ?? t.refresh_token,
     expires_at: Date.now() + (j.expires_in as number) * 1000,
+    scope: (j.scope as string | undefined) ?? t.scope,
   };
 }
 
 export class ErroreSpotify extends Error {
-  constructor(public status: number, msg: string) {
+  constructor(
+    public status: number,
+    msg: string,
+  ) {
     super(msg);
   }
 }
 
-export async function api<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API}${path}`, {
+const attendi = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Chiamata alla Web API. Su 429 aspetta il tempo indicato da Spotify e riprova (max 3 volte). */
+export async function api<T>(token: string, path: string, init: RequestInit = {}, tentativo = 0): Promise<T> {
+  const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...init.headers },
     cache: "no-store",
   });
+  if (res.status === 429 && tentativo < 3) {
+    const sec = Number(res.headers.get("retry-after") ?? "1");
+    await attendi(Math.min(Math.max(sec, 1), 10) * 1000);
+    return api<T>(token, path, init, tentativo + 1);
+  }
   if (!res.ok) throw new ErroreSpotify(res.status, `Spotify ${path}: ${res.status} ${await res.text()}`);
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  const testo = await res.text();
+  return (testo ? JSON.parse(testo) : undefined) as T;
 }
 
-type Pagina<T> = { items: T[] };
+/** Esegue `fn` su ogni elemento con al massimo `n` chiamate in parallelo. */
+export async function inParallelo<I, O>(lista: I[], n: number, fn: (x: I) => Promise<O>): Promise<O[]> {
+  const out: O[] = new Array(lista.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, lista.length) }, async () => {
+      while (i < lista.length) {
+        const k = i++;
+        out[k] = await fn(lista[k]);
+      }
+    }),
+  );
+  return out;
+}
+
+type Pagina<T> = { items: T[]; next: string | null; total: number };
+
+/** Legge una lista paginata fino a `max` elementi. */
+async function tutte<T>(token: string, path: string, max: number): Promise<T[]> {
+  const out: T[] = [];
+  let url: string | null = path;
+  while (url && out.length < max) {
+    const p: Pagina<T> = await api<Pagina<T>>(token, url);
+    out.push(...p.items);
+    url = p.next;
+  }
+  return out.slice(0, max);
+}
+
+/** Un elemento di playlist può avere il brano in `item` (nuovo formato) o in `track` (vecchio). */
+type ElementoPlaylist = { item?: Brano | null; track?: Brano | null };
 
 export const spotify = {
-  me: (t: string) => api<{ id: string; display_name: string | null; images?: { url: string }[] }>(t, "/me"),
-  topArtisti: (t: string, range = "medium_term") =>
-    api<Pagina<Artista>>(t, `/me/top/artists?limit=50&time_range=${range}`).then((p) => p.items),
-  topBrani: (t: string, range = "medium_term") =>
-    api<Pagina<Brano>>(t, `/me/top/tracks?limit=50&time_range=${range}`).then((p) => p.items),
-  braniSalvati: (t: string) =>
-    api<Pagina<{ track: Brano }>>(t, "/me/tracks?limit=50").then((p) => p.items.map((i) => i.track)),
+  me: (t: string) => api<{ id: string; display_name: string | null; images?: Immagine[] }>(t, "/me"),
+  topArtisti: (t: string, range: string) => api<Pagina<Artista>>(t, `/me/top/artists?limit=50&time_range=${range}`).then((p) => p.items),
+  topBrani: (t: string, range: string) => api<Pagina<Brano>>(t, `/me/top/tracks?limit=50&time_range=${range}`).then((p) => p.items),
+  braniSalvati: (t: string, max = 500) =>
+    tutte<{ track: Brano }>(t, "/me/tracks?limit=50", max).then((l) => l.map((i) => i.track).filter(Boolean)),
+  playlist: (t: string, max = 100) => tutte<PlaylistBreve>(t, "/me/playlists?limit=50", max).then((l) => l.filter(Boolean)),
+  braniPlaylist: (t: string, id: string, max = 200) =>
+    tutte<ElementoPlaylist>(t, `/playlists/${id}/items?limit=50`, max).then((l) =>
+      l.map((e) => e?.item ?? e?.track).filter((b): b is Brano => !!b && !!b.id && b.type !== "episode" && !b.is_local),
+    ),
+  artista: (t: string, id: string) => api<Artista>(t, `/artists/${id}`),
   cercaBrani: (t: string, q: string, offset = 0) =>
     api<{ tracks: Pagina<Brano> }>(t, `/search?type=track&limit=10&offset=${offset}&q=${encodeURIComponent(q)}`).then(
-      (r) => r.tracks.items,
+      (r) => r.tracks.items.filter(Boolean),
     ),
   creaPlaylist: (t: string, name: string, description: string) =>
     api<{ id: string; external_urls: { spotify: string } }>(t, "/me/playlists", {

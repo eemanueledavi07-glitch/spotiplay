@@ -7,17 +7,22 @@ La lista si può salvare come playlist privata sul tuo account.
 ## Come funziona
 
 1. Login con Spotify (OAuth, token in un cookie httpOnly, rinnovo automatico).
-2. Legge i tuoi artisti e brani più ascoltati (ultime 4 settimane e ultimi 6 mesi) e i brani salvati.
-3. Dà un punteggio a ogni artista confrontando i suoi generi con quelli associati a umore e attività
-   (`src/lib/contesto.ts`), poi sceglie i brani in tema (massimo 2 per artista).
-4. Le "aggiunte" arrivano dalla ricerca Spotify filtrata per genere (più la nota libera, se presente)
-   e vengono distribuite lungo la lista. La percentuale si regola con lo slider.
+2. **Analisi della libreria** (`src/lib/libreria.ts`): brani più ascoltati (4 settimane, 6 mesi, sempre),
+   fino a 500 brani salvati, i brani delle tue playlist (create da te o collaborative) e i generi degli
+   artisti. Il risultato resta in memoria 30 minuti; il tasto "Aggiorna" lo rifà.
+3. **Scelta** (`src/lib/selezione.ts`), per ogni brano:
+   - il nome delle playlist che lo contengono (una playlist "Gym" conta per Palestra, "Running" per Corsa…);
+   - i generi dei suoi artisti, confrontati con quelli di umore e attività (`src/lib/contesto.ts`);
+   - la nota libera (`src/lib/nota.ts`): genere, provenienza ("americano" esclude i generi di altri paesi),
+     epoca ("anni 90", "old school", "uscite recenti") e parole libere (artisti, titoli);
+   - quanto lo ascolti. Massimo 2 brani per artista, niente doppioni (stesso brano in versioni diverse).
+4. **Brani nuovi**: la percentuale scelta è rispettata. Con 0% non entra nessun brano nuovo.
+   I nuovi arrivano dalla ricerca Spotify per genere e passano gli stessi filtri della nota.
+5. Anteprima dei brani con il lettore di Spotify, possibilità di togliere brani e di rinominare la playlist,
+   poi salvataggio come playlist privata.
 
-La logica di scelta è in `src/lib/selezione.ts` ed è una funzione pura, testata con `npm test`.
-
-Spotify non offre più ai nuovi sviluppatori gli endpoint di raccomandazione e audio features,
-quindi la scelta si basa sui generi degli artisti. L'app segue le regole della modalità sviluppo
-di febbraio 2026 (`POST /me/playlists`, `/playlists/{id}/items`, ricerca con `limit` massimo 10).
+Spotify non offre più ai nuovi sviluppatori raccomandazioni, audio features e popolarità, e i generi
+degli artisti sono deprecati (a volte mancano). Per questo i nomi delle tue playlist contano molto.
 
 ## Avvio in locale
 
@@ -32,5 +37,5 @@ di febbraio 2026 (`POST /me/playlists`, `/playlists/{id}/items`, ricerca con `li
 
 - `npm run dev`: server di sviluppo
 - `npm run build`: build di produzione
-- `npm test`: test della logica di selezione
+- `npm test`: test della logica di selezione e della nota
 - `npm run lint`: controllo del codice

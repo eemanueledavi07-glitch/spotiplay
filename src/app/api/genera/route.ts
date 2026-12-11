@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { accessToken } from "@/lib/sessione";
-import { spotify, ErroreSpotify, type Brano } from "@/lib/spotify";
+import { ErroreSpotify, inParallelo, spotify, type Brano } from "@/lib/spotify";
 import { ATTIVITA, UMORI, trovaOpzione } from "@/lib/contesto";
-import { scegliBrani } from "@/lib/selezione";
+import { interpretaNota } from "@/lib/nota";
+import { analizzaLibreria, annoDi, chiaveBrano, generiBrano, immaginePiccola } from "@/lib/libreria";
+import { scegliBrani, type Candidato } from "@/lib/selezione";
 
 export async function POST(req: NextRequest) {
   const t = await accessToken();
@@ -12,35 +14,61 @@ export async function POST(req: NextRequest) {
   const umore = trovaOpzione(UMORI, body.umore);
   const attivita = trovaOpzione(ATTIVITA, body.attivita);
   if (!umore || !attivita) return NextResponse.json({ errore: "Scegli umore e attività" }, { status: 400 });
-  const nota = typeof body.nota === "string" ? body.nota.trim().slice(0, 80) : "";
-  const quota = typeof body.quotaAggiunte === "number" ? body.quotaAggiunte : 0.3;
+  const nota = typeof body.nota === "string" ? body.nota.slice(0, 80) : "";
+  const quota = typeof body.quotaNuovi === "number" ? Math.min(1, Math.max(0, body.quotaNuovi)) : 0.3;
+  const lunghezza = [15, 30, 50].includes(body.lunghezza) ? body.lunghezza : 30;
+  const filtri = interpretaNota(nota);
 
   try {
-    const ricerche = [...new Set([...umore.ricerche, ...attivita.ricerche])].map((g) =>
-      spotify.cercaBrani(t, `genre:"${g}"`, Math.floor(Math.random() * 40)).catch(() => [] as Brano[]),
-    );
-    if (nota) ricerche.push(spotify.cercaBrani(t, nota).catch(() => [] as Brano[]));
+    const lib = await analizzaLibreria(t);
+    const libreria: Candidato[] = lib.brani.map((b) => ({
+      brano: b.brano,
+      chiave: b.chiave,
+      generi: generiBrano(lib, b.brano),
+      anno: b.anno,
+      playlist: b.playlist,
+      affinita: b.affinita,
+      copertina: immaginePiccola(b.brano.album?.images),
+    }));
 
-    const [artistiMedio, artistiBreve, braniMedio, braniBreve, salvati, ...risultati] = await Promise.all([
-      spotify.topArtisti(t, "medium_term"),
-      spotify.topArtisti(t, "short_term"),
-      spotify.topBrani(t, "medium_term"),
-      spotify.topBrani(t, "short_term"),
-      spotify.braniSalvati(t),
-      ...ricerche,
-    ]);
+    // Brani nuovi: solo se richiesti. Ricerca per genere (dalla nota se c'è, altrimenti dal contesto),
+    // poi leggiamo i generi dei loro artisti per scartare quelli fuori tema.
+    let nuovi: Candidato[] = [];
+    if (quota > 0) {
+      const generiRicerca = filtri.ricerche.length
+        ? filtri.ricerche
+        : [...new Set([...attivita.ricerche.slice(0, 2), ...umore.ricerche.slice(0, 2)])];
+      const anni = filtri.anni ? ` year:${filtri.anni[0]}-${filtri.anni[1]}` : "";
+      const query = generiRicerca.slice(0, 6).flatMap((g) => [0, 10 + Math.floor(Math.random() * 30)].map((off) => ({ q: `genre:"${g}"${anni}`, off })));
+      if (filtri.parole.length) query.push({ q: filtri.parole.join(" ") + anni, off: 0 });
+      const risultati = (await inParallelo(query, 4, ({ q, off }) => spotify.cercaBrani(t, q, off).catch(() => [] as Brano[]))).flat();
 
-    const brani = scegliBrani({
-      umore,
-      attivita,
-      topArtisti: [...artistiBreve, ...artistiMedio],
-      braniLibreria: [...braniBreve, ...braniMedio, ...salvati],
-      candidatiAggiunte: risultati.flat(),
-      quotaAggiunte: quota,
-    });
-    return NextResponse.json({ brani });
+      const unici = new Map<string, Brano>();
+      for (const b of risultati) if (b?.id && b.artists?.length && !unici.has(chiaveBrano(b))) unici.set(chiaveBrano(b), b);
+      const daConoscere = [...new Set([...unici.values()].map((b) => b.artists[0].id))].filter((id) => !lib.artisti.has(id)).slice(0, 50);
+      await inParallelo(daConoscere, 4, async (id) => {
+        try {
+          const a = await spotify.artista(t, id);
+          lib.artisti.set(id, { id, nome: a.name, generi: a.genres ?? [], brani: 0, top: false });
+        } catch {
+          /* ignora */
+        }
+      });
+      nuovi = [...unici.entries()].map(([chiave, b]) => ({
+        brano: b,
+        chiave,
+        generi: generiBrano(lib, b),
+        anno: annoDi(b),
+        playlist: [],
+        affinita: 0,
+        copertina: immaginePiccola(b.album?.images),
+      }));
+    }
+
+    const r = scegliBrani({ umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota });
+    return NextResponse.json({ ...r, nota: filtri.capito });
   } catch (e) {
-    console.error(e);
+    console.error("[genera]", e);
     const status = e instanceof ErroreSpotify ? e.status : 500;
     return NextResponse.json({ errore: "Errore nel parlare con Spotify" }, { status });
   }
