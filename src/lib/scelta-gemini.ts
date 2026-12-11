@@ -24,7 +24,7 @@ export async function sceltaConGemini(
   const quantiLibreria = n - quantiNuovi;
 
   // Ai brani dell'utente passiamo i più promettenti secondo le regole (scartati esclusi).
-  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), Math.random, 4).slice(0, 160);
+  const valutati = ordina(i.libreria.map((c) => valuta(c, i)), Math.random, 4).slice(0, 120);
   const perId = new Map(valutati.map((v) => [v.brano.id, v]));
 
   const proposta = await proponiConGemini({
@@ -32,7 +32,7 @@ export async function sceltaConGemini(
     attivita: i.attivita,
     nota,
     quantiLibreria: Math.min(quantiLibreria, valutati.length),
-    quantiNuovi: quantiNuovi + (quantiNuovi > 0 ? 4 : 0), // qualcuno in più: non tutti si trovano su Spotify
+    quantiNuovi: quantiNuovi + (quantiNuovi > 0 ? 3 : 0), // qualcuno in più: non tutti si trovano su Spotify
     candidati: valutati,
     esempiArtisti,
   });
