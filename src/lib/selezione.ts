@@ -45,7 +45,7 @@ export type Risultato = {
 
 const contiene = (testo: string, parole: string[]) => parole.find((p) => testo.includes(p));
 
-type Valutato = Candidato & { punti: number; livello: number; motivi: string[] };
+export type Valutato = Candidato & { punti: number; livello: number; motivi: string[] };
 
 /** Punteggio di contesto e rispetto della nota. livello: 0 ottimo, 1 buono, 2 incerto, 4 riempimento, 5 scartato. */
 export function valuta(c: Candidato, i: Pick<Ingresso, "umore" | "attivita" | "filtri">): Valutato {
@@ -115,7 +115,7 @@ function scegliDa(lista: Valutato[], quanti: number, visti: Set<string>, perArti
   return out;
 }
 
-function ordina(lista: Valutato[], rnd: () => number, livelloMax: number) {
+export function ordina(lista: Valutato[], rnd: () => number, livelloMax: number) {
   return lista
     .filter((x) => x.livello <= livelloMax)
     .map((x) => ({ x, ord: x.livello * -100 + x.punti + rnd() * 1.2 }))
@@ -123,7 +123,7 @@ function ordina(lista: Valutato[], rnd: () => number, livelloMax: number) {
     .map((y) => y.x);
 }
 
-function converti(x: Valutato, fonte: BranoScelto["fonte"]): BranoScelto {
+export function converti(x: Valutato, fonte: BranoScelto["fonte"]): BranoScelto {
   const motivi = fonte === "nuovo" ? ["nuovo", ...x.motivi.filter((m) => !m.startsWith("playlist"))] : x.motivi;
   return {
     id: x.brano.id,

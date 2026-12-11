@@ -7,6 +7,8 @@ export type DatiRisultato = {
   statistiche: { libreria: number; nuovi: number; richiesti: number };
   avvisi: string[];
   nota: string[];
+  motore?: "gemini" | "regole";
+  spiegazione?: string;
 };
 
 export function Risultati({
@@ -48,7 +50,9 @@ export function Risultati({
           <span className="rounded-full bg-black/25 px-3 py-1">{r.statistiche.libreria} dai tuoi ascolti</span>
           {r.statistiche.nuovi > 0 && <span className="rounded-full bg-black/25 px-3 py-1">{r.statistiche.nuovi} da scoprire</span>}
           {r.nota.length > 0 && <span className="rounded-full bg-black/25 px-3 py-1">Ho capito: {r.nota.join(", ")}</span>}
+          <span className="rounded-full bg-black/25 px-3 py-1">{r.motore === "gemini" ? "✨ Scelta con Gemini" : "Scelta automatica"}</span>
         </div>
+        {r.spiegazione && <p className="mt-3 max-w-2xl text-sm text-white/90">{r.spiegazione}</p>}
         <div className="mt-5">
           {urlPlaylist ? (
             <a href={urlPlaylist} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-black/80">

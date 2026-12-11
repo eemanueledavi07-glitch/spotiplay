@@ -7,6 +7,8 @@ import { analizzaLibreria, annoDi, chiaveBrano, generiBrano, immaginePiccola } f
 import { scegliBrani, type Candidato } from "@/lib/selezione";
 import { generiNoti } from "@/lib/artisti-noti";
 import { sondaGeneri } from "@/lib/sonda";
+import { descriviErroreGemini, geminiAttivo } from "@/lib/gemini";
+import { sceltaConGemini } from "@/lib/scelta-gemini";
 
 export async function POST(req: NextRequest) {
   const t = await accessToken();
@@ -83,8 +85,20 @@ export async function POST(req: NextRequest) {
       }));
     }
 
-    const r = scegliBrani({ umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota });
-    return NextResponse.json({ ...r, nota: filtri.capito });
+    const ingresso = { umore, attivita, filtri, libreria, nuovi, lunghezza, quotaNuovi: quota };
+    const r = scegliBrani(ingresso);
+
+    if (geminiAttivo()) {
+      try {
+        const preferiti = [...lib.artisti.values()].filter((a) => a.top).map((a) => a.nome);
+        const g = await sceltaConGemini(t, ingresso, nota, preferiti, r);
+        return NextResponse.json({ ...g, nota: filtri.capito, motore: "gemini" });
+      } catch (e) {
+        console.error("[gemini]", e);
+        return NextResponse.json({ ...r, avvisi: [`${descriviErroreGemini(e)}: ho usato la scelta automatica.`, ...r.avvisi], nota: filtri.capito, motore: "regole" });
+      }
+    }
+    return NextResponse.json({ ...r, nota: filtri.capito, motore: "regole" });
   } catch (e) {
     console.error("[genera]", e);
     const status = e instanceof ErroreSpotify ? e.status : 500;

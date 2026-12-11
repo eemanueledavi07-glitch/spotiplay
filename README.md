@@ -24,6 +24,18 @@ La lista si può salvare come playlist privata sul tuo account.
 Spotify non offre più ai nuovi sviluppatori raccomandazioni, audio features e popolarità, e i generi
 degli artisti sono deprecati (a volte mancano). Per questo i nomi delle tue playlist contano molto.
 
+## Scelta con Gemini (facoltativa)
+
+Con una chiave Gemini gratuita, Gemini sceglie i brani tra i tuoi (quelli che le regole non scartano)
+e propone i brani nuovi, che vengono poi cercati su Spotify. Conosce gli artisti, quindi capisce bene
+richieste come "hip hop americano". Se la chiave manca, il limite gratuito è finito o la risposta non va,
+l'app usa la scelta automatica. Codice in `src/lib/gemini.ts` e `src/lib/scelta-gemini.ts`.
+
+1. Vai su <https://aistudio.google.com/apikey>, accedi con il tuo account Google e crea una chiave.
+2. In `.env.local` aggiungi `GEMINI_API_KEY=la-tua-chiave` e riavvia `npm run dev`.
+
+Nel piano gratuito Google può usare i dati inviati (titoli e artisti dei tuoi brani) per migliorare i suoi prodotti.
+
 ## Avvio in locale
 
 1. Crea un'app su <https://developer.spotify.com/dashboard> (serve un account Premium in modalità sviluppo).
