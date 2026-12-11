@@ -22,8 +22,17 @@ export type Token = {
   scope?: string;
 };
 
-export type Immagine = { url: string; width?: number | null; height?: number | null };
-export type Artista = { id: string; name: string; genres?: string[]; images?: Immagine[] };
+export type Immagine = {
+  url: string;
+  width?: number | null;
+  height?: number | null;
+};
+export type Artista = {
+  id: string;
+  name: string;
+  genres?: string[];
+  images?: Immagine[];
+};
 export type Brano = {
   id: string;
   name: string;
@@ -71,21 +80,33 @@ export function urlAutorizzazione(state: string): string {
   return `${ACCOUNTS}/authorize?${params}`;
 }
 
-async function richiestaToken(body: URLSearchParams): Promise<Record<string, unknown>> {
-  const basic = Buffer.from(`${env("SPOTIFY_CLIENT_ID")}:${env("SPOTIFY_CLIENT_SECRET")}`).toString("base64");
+async function richiestaToken(
+  body: URLSearchParams,
+): Promise<Record<string, unknown>> {
+  const basic = Buffer.from(
+    `${env("SPOTIFY_CLIENT_ID")}:${env("SPOTIFY_CLIENT_SECRET")}`,
+  ).toString("base64");
   const res = await fetch(`${ACCOUNTS}/api/token`, {
     method: "POST",
-    headers: { Authorization: `Basic ${basic}`, "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      Authorization: `Basic ${basic}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
     body,
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`Token Spotify: ${res.status} ${await res.text()}`);
+  if (!res.ok)
+    throw new Error(`Token Spotify: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
 export async function scambiaCodice(code: string): Promise<Token> {
   const j = await richiestaToken(
-    new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: env("SPOTIFY_REDIRECT_URI") }),
+    new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: env("SPOTIFY_REDIRECT_URI"),
+    }),
   );
   return {
     access_token: j.access_token as string,
@@ -96,7 +117,12 @@ export async function scambiaCodice(code: string): Promise<Token> {
 }
 
 export async function rinnovaToken(t: Token): Promise<Token> {
-  const j = await richiestaToken(new URLSearchParams({ grant_type: "refresh_token", refresh_token: t.refresh_token }));
+  const j = await richiestaToken(
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: t.refresh_token,
+    }),
+  );
   return {
     access_token: j.access_token as string,
     // Spotify può restituire un nuovo refresh token oppure no.
@@ -118,10 +144,19 @@ export class ErroreSpotify extends Error {
 const attendi = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Chiamata alla Web API, con un tempo massimo. Su 429 riprova solo se l'attesa chiesta è breve. */
-export async function api<T>(token: string, path: string, init: RequestInit = {}, tentativo = 0): Promise<T> {
+export async function api<T>(
+  token: string,
+  path: string,
+  init: RequestInit = {},
+  tentativo = 0,
+): Promise<T> {
   const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...init.headers },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
     cache: "no-store",
     signal: init.signal ?? AbortSignal.timeout(10_000), // nessuna chiamata può restare appesa
   });
@@ -132,16 +167,26 @@ export async function api<T>(token: string, path: string, init: RequestInit = {}
       await attendi(Math.max(sec, 1) * 1000);
       return api<T>(token, path, init, tentativo + 1);
     }
-    console.warn(`[spotify] limite di richieste raggiunto, Spotify chiede di aspettare ${sec} s`);
+    console.warn(
+      `[spotify] limite di richieste raggiunto, Spotify chiede di aspettare ${sec} s`,
+    );
   }
-  if (!res.ok) throw new ErroreSpotify(res.status, `Spotify ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok)
+    throw new ErroreSpotify(
+      res.status,
+      `Spotify ${path}: ${res.status} ${await res.text()}`,
+    );
   if (res.status === 204) return undefined as T;
   const testo = await res.text();
   return (testo ? JSON.parse(testo) : undefined) as T;
 }
 
 /** Esegue `fn` su ogni elemento con al massimo `n` chiamate in parallelo. */
-export async function inParallelo<I, O>(lista: I[], n: number, fn: (x: I) => Promise<O>): Promise<O[]> {
+export async function inParallelo<I, O>(
+  lista: I[],
+  n: number,
+  fn: (x: I) => Promise<O>,
+): Promise<O[]> {
   const out: O[] = new Array(lista.length);
   let i = 0;
   await Promise.all(
@@ -158,7 +203,11 @@ export async function inParallelo<I, O>(lista: I[], n: number, fn: (x: I) => Pro
 type Pagina<T> = { items: T[]; next: string | null; total: number };
 
 /** Legge una lista paginata fino a `max` elementi. */
-async function tutte<T>(token: string, path: string, max: number): Promise<T[]> {
+async function tutte<T>(
+  token: string,
+  path: string,
+  max: number,
+): Promise<T[]> {
   const out: T[] = [];
   let url: string | null = path;
   while (url && out.length < max) {
@@ -173,26 +222,53 @@ async function tutte<T>(token: string, path: string, max: number): Promise<T[]> 
 type ElementoPlaylist = { item?: Brano | null; track?: Brano | null };
 
 export const spotify = {
-  me: (t: string) => api<{ id: string; display_name: string | null; images?: Immagine[] }>(t, "/me"),
-  topArtisti: (t: string, range: string) => api<Pagina<Artista>>(t, `/me/top/artists?limit=50&time_range=${range}`).then((p) => p.items),
-  topBrani: (t: string, range: string) => api<Pagina<Brano>>(t, `/me/top/tracks?limit=50&time_range=${range}`).then((p) => p.items),
+  me: (t: string) =>
+    api<{ id: string; display_name: string | null; images?: Immagine[] }>(
+      t,
+      "/me",
+    ),
+  topArtisti: (t: string, range: string) =>
+    api<Pagina<Artista>>(
+      t,
+      `/me/top/artists?limit=50&time_range=${range}`,
+    ).then((p) => p.items),
+  topBrani: (t: string, range: string) =>
+    api<Pagina<Brano>>(t, `/me/top/tracks?limit=50&time_range=${range}`).then(
+      (p) => p.items,
+    ),
   braniSalvati: (t: string, max = 500) =>
-    tutte<{ track: Brano }>(t, "/me/tracks?limit=50", max).then((l) => l.map((i) => i.track).filter(Boolean)),
-  playlist: (t: string, max = 100) => tutte<PlaylistBreve>(t, "/me/playlists?limit=50", max).then((l) => l.filter(Boolean)),
+    tutte<{ track: Brano }>(t, "/me/tracks?limit=50", max).then((l) =>
+      l.map((i) => i.track).filter(Boolean),
+    ),
+  playlist: (t: string, max = 100) =>
+    tutte<PlaylistBreve>(t, "/me/playlists?limit=50", max).then((l) =>
+      l.filter(Boolean),
+    ),
   braniPlaylist: (t: string, id: string, max = 200) =>
-    tutte<ElementoPlaylist>(t, `/playlists/${id}/items?limit=50`, max).then((l) =>
-      l.map((e) => e?.item ?? e?.track).filter((b): b is Brano => !!b && !!b.id && b.type !== "episode" && !b.is_local),
+    tutte<ElementoPlaylist>(t, `/playlists/${id}/items?limit=50`, max).then(
+      (l) =>
+        l
+          .map((e) => e?.item ?? e?.track)
+          .filter(
+            (b): b is Brano =>
+              !!b && !!b.id && b.type !== "episode" && !b.is_local,
+          ),
     ),
   artista: (t: string, id: string) => api<Artista>(t, `/artists/${id}`),
   cercaBrani: (t: string, q: string, offset = 0) =>
-    api<{ tracks: Pagina<Brano> }>(t, `/search?type=track&limit=10&offset=${offset}&q=${encodeURIComponent(q)}`).then(
-      (r) => r.tracks.items.filter(Boolean),
-    ),
+    api<{ tracks: Pagina<Brano> }>(
+      t,
+      `/search?type=track&limit=10&offset=${offset}&q=${encodeURIComponent(q)}`,
+    ).then((r) => r.tracks.items.filter(Boolean)),
   creaPlaylist: (t: string, name: string, description: string) =>
-    api<{ id: string; external_urls: { spotify: string } }>(t, "/me/playlists", {
-      method: "POST",
-      body: JSON.stringify({ name, description, public: false }),
-    }),
+    api<{ id: string; external_urls: { spotify: string } }>(
+      t,
+      "/me/playlists",
+      {
+        method: "POST",
+        body: JSON.stringify({ name, description, public: false }),
+      },
+    ),
   aggiungiBrani: (t: string, playlistId: string, uris: string[]) =>
     api<{ snapshot_id: string }>(t, `/playlists/${playlistId}/items`, {
       method: "POST",
@@ -202,5 +278,8 @@ export const spotify = {
 
 /** Restituisce il risultato di `p`, oppure `riserva` se ci mette più di `ms`. */
 export function entro<T>(p: Promise<T>, ms: number, riserva: T): Promise<T> {
-  return Promise.race([p, new Promise<T>((r) => setTimeout(() => r(riserva), ms))]);
+  return Promise.race([
+    p,
+    new Promise<T>((r) => setTimeout(() => r(riserva), ms)),
+  ]);
 }

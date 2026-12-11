@@ -17,6 +17,7 @@ export function casualeDa(seme: string): () => number {
 
 /** true se il testo usa solo l'alfabeto latino (accenti compresi): niente cirillico, arabo, ecc. */
 export function soloLatino(s: string): boolean {
-  for (const ch of s.match(/\p{L}/gu) ?? []) if (!/\p{Script=Latin}/u.test(ch)) return false;
+  for (const ch of s.match(/\p{L}/gu) ?? [])
+    if (!/\p{Script=Latin}/u.test(ch)) return false;
   return true;
 }

@@ -218,6 +218,44 @@ Gemitaiz|italian hip hop,rap italiano,hip hop,italian
 Madman|italian hip hop,rap italiano,hip hop,italian
 Mr. Rain|pop,italian hip hop,italian
 Stromae|pop,electro,belgian
+Disclosure|house,electronic,uk
+Kaytranada|house,electronic,r&b,canadian
+Flume|electronic,future bass
+ODESZA|electronic,chillwave,usa
+Porter Robinson|electronic,edm,usa
+Madeon|electronic,electro house,french
+Justice|electro,french
+Deadmau5|edm,progressive house,electro house,canadian
+Zedd|edm,dance pop
+Diplo|edm,electronic,usa
+Major Lazer|edm,dancehall,electronic,usa
+Kavinsky|electro,synthwave,french
+The Prodigy|electronic,big beat,uk
+The Chemical Brothers|electronic,big beat,uk
+Chase & Status|drum and bass,electronic,uk
+Pendulum|drum and bass,electronic
+Rüfüs Du Sol|electronic,house
+Bicep|electronic,house,uk
+Four Tet|electronic,house,uk
+Jamie xx|electronic,house,uk
+John Summit|tech house,house,usa
+Meduza|house,edm,italian
+Benny Benassi|electro house,edm,italian
+Gigi D'Agostino|italo dance,edm,italian
+Eiffel 65|eurodance,edm,italian
+Anyma|techno,melodic techno,italian
+Mochakk|tech house,house
+Boris Brejcha|techno,minimal techno
+Charlotte de Witte|techno,belgian
+Amelie Lens|techno,belgian
+Nujabes|lo-fi,jazz hip hop
+J Dilla|hip hop,lo-fi,jazz hip hop,usa
+Idealism|lo-fi,chillhop
+Jinsang|lo-fi,chillhop
+Tomppabeats|lo-fi,chillhop
+potsu|lo-fi,chillhop
+Kupla|lo-fi,chillhop
+Mndsgn|lo-fi,beats,usa
 PNL|hip hop,rap francais,french
 Ninho|hip hop,rap francais,french
 Jul|hip hop,rap francais,french
@@ -241,7 +279,10 @@ const MAPPA = new Map<string, string[]>(
     .split("\n")
     .map((r) => r.split("|"))
     .filter((p) => p.length === 2)
-    .map(([nome, generi]) => [norm(nome), generi.split(",").map((g) => g.trim())]),
+    .map(([nome, generi]) => [
+      norm(nome),
+      generi.split(",").map((g) => g.trim()),
+    ]),
 );
 
 export function generiNoti(nomeArtista: string): string[] | undefined {
@@ -254,5 +295,8 @@ export function artistiNoti(): { nome: string; generi: string[] }[] {
     .split("\n")
     .map((r) => r.split("|"))
     .filter((p) => p.length === 2)
-    .map(([nome, generi]) => ({ nome, generi: generi.split(",").map((g) => g.trim()) }));
+    .map(([nome, generi]) => ({
+      nome,
+      generi: generi.split(",").map((g) => g.trim()),
+    }));
 }
